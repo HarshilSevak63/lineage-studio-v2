@@ -1,7 +1,7 @@
 import { useEffect, useRef } from 'react';
 import { useReactFlow, useViewport } from '@xyflow/react';
 import { ChevronDown, ChevronUp } from 'lucide-react';
-import { DEFAULT_VISIBLE_COLS, estimateNodeHeight, mixHex, NODE_W, type HighlightState } from '../../core';
+import { estimateNodeHeight, getKeyColumns, mixHex, NODE_W, type HighlightState } from '../../core';
 import { useLineageStore } from '../../store/useLineageStore';
 
 interface DetailedMinimapProps {
@@ -17,9 +17,10 @@ export function DetailedMinimap({ highlightState, containerSize }: DetailedMinim
   const model = useLineageStore(s => s.diffState?.mergedModel || s.model);
   const theme = useLineageStore(s => s.theme);
   const hiddenLayers = useLineageStore(s => s.hiddenLayers);
+  const hiddenNodes = useLineageStore(s => s.hiddenNodes);
   const hideUnrelated = useLineageStore(s => s.hideUnrelated);
   const collapsed = useLineageStore(s => s.minimapCollapsed);
-  const expandedNodes = useLineageStore(s => s.expandedNodes);
+  const nodeColModes = useLineageStore(s => s.nodeColModes);
   const setCollapsed = useLineageStore(s => s.setMinimapCollapsed);
 
   const viewport = useViewport();
@@ -55,6 +56,7 @@ export function DetailedMinimap({ highlightState, containerSize }: DetailedMinim
 
     const visibleTables = model.tables.filter(
       t =>
+        !hiddenNodes.has(t.id) &&
         !hiddenLayers.has(t.layer) &&
         !(hideUnrelated && highlightState.mode !== 'all' && !highlightState.nodes.has(t.id))
     );
@@ -72,7 +74,7 @@ export function DetailedMinimap({ highlightState, containerSize }: DetailedMinim
     visibleTables.forEach(t => {
       const x = t.x ?? 0;
       const y = t.y ?? 0;
-      const h = estimateNodeHeight(t, expandedNodes.has(t.id));
+      const h = estimateNodeHeight(t, nodeColModes[t.id] || 'collapsed');
       boxes.set(t.id, { x, y, w: NODE_W, h, t });
       minX = Math.min(minX, x);
       minY = Math.min(minY, y);
@@ -153,7 +155,13 @@ export function DetailedMinimap({ highlightState, containerSize }: DetailedMinim
       }
 
       if (rh - hdrH >= 8 && t.cols.length) {
-        const visCols = expandedNodes.has(t.id) ? t.cols : t.cols.slice(0, DEFAULT_VISIBLE_COLS);
+        const mode = nodeColModes[t.id] || 'collapsed';
+        const visCols =
+          mode === 'all'
+            ? t.cols
+            : mode === 'keys'
+              ? (getKeyColumns(t.cols).length > 0 ? getKeyColumns(t.cols) : t.cols)
+              : [];
         const bodyH = rh - hdrH - 2;
         const stepY = bodyH / Math.max(1, visCols.length);
         const colFs = Math.max(3.6, Math.min(5.8, stepY * 0.65));
@@ -189,7 +197,7 @@ export function DetailedMinimap({ highlightState, containerSize }: DetailedMinim
       ctx.lineWidth = 1.4;
       ctx.strokeRect(mx, my, mw, mh);
     }
-  }, [model, theme, hiddenLayers, hideUnrelated, highlightState, viewport, containerSize, collapsed, expandedNodes]);
+  }, [model, theme, hiddenLayers, hiddenNodes, hideUnrelated, highlightState, viewport, containerSize, collapsed, nodeColModes]);
 
   const panToClientPoint = (clientX: number, clientY: number) => {
     const canvas = canvasRef.current;

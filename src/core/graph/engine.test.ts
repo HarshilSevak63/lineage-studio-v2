@@ -116,5 +116,18 @@ describe('Domain autoLayout, traversal, diff & exporters', () => {
     const encoded = await encodeSharePayload(payload);
     const decoded = await decodeShareHash('#d=' + encoded);
     expect(decoded).toBe(payload);
+
+    // Regression test for >64 KB payloads that previously deadlocked CompressionStream
+    const largePayload = JSON.stringify({
+      tables: Array.from({ length: 400 }, (_, i) => ({
+        id: `tbl_${i}`,
+        name: `table_with_many_columns_${i}`,
+        columns: Array.from({ length: 12 }, (_, c) => `column_${c}_${i}`)
+      }))
+    });
+    expect(largePayload.length).toBeGreaterThan(80_000);
+    const largeEncoded = await encodeSharePayload(largePayload);
+    const largeDecoded = await decodeShareHash('#d=' + largeEncoded);
+    expect(largeDecoded).toBe(largePayload);
   });
 });

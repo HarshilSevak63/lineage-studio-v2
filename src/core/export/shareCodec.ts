@@ -21,16 +21,25 @@ function base64UrlToBytes(b64: string): Uint8Array {
   return out;
 }
 
+async function runByteTransform(
+  stream: CompressionStream | DecompressionStream,
+  input: Uint8Array
+): Promise<Uint8Array> {
+  const bufPromise = new Response(stream.readable).arrayBuffer();
+  const writer = stream.writable.getWriter();
+  const chunk = new Uint8Array(input.byteLength);
+  chunk.set(input);
+  const writePromise = writer.write(chunk).then(() => writer.close());
+  const [buf] = await Promise.all([bufPromise, writePromise]);
+  return new Uint8Array(buf);
+}
+
 export async function encodeSharePayload(text: string): Promise<string> {
   const rawBytes = new TextEncoder().encode(text);
   if (typeof CompressionStream !== 'undefined') {
     try {
-      const cs = new CompressionStream('deflate-raw');
-      const writer = cs.writable.getWriter();
-      await writer.write(rawBytes);
-      await writer.close();
-      const buf = await new Response(cs.readable).arrayBuffer();
-      return 'z:' + bytesToBase64Url(new Uint8Array(buf));
+      const compressed = await runByteTransform(new CompressionStream('deflate-raw'), rawBytes);
+      return 'z:' + bytesToBase64Url(compressed);
     } catch {
       // Fallback to uncompressed UTF-8 base64url
     }
@@ -46,12 +55,8 @@ export async function decodeShareHash(hash: string): Promise<string | null> {
       throw new Error('This browser cannot decompress shared deflate URLs.');
     }
     const bytes = base64UrlToBytes(token.slice(2));
-    const ds = new DecompressionStream('deflate-raw');
-    const writer = ds.writable.getWriter();
-    await writer.write(new Uint8Array(bytes));
-    await writer.close();
-    const buf = await new Response(ds.readable).arrayBuffer();
-    return new TextDecoder().decode(buf);
+    const decompressed = await runByteTransform(new DecompressionStream('deflate-raw'), bytes);
+    return new TextDecoder().decode(decompressed);
   }
   if (token.startsWith('u:')) {
     return new TextDecoder().decode(base64UrlToBytes(token.slice(2)));
