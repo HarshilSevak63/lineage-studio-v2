@@ -1,0 +1,138 @@
+import {
+  buildExportSvg,
+  buildMermaidCode,
+  computeHighlightState,
+  encodeSharePayload,
+  slugifyFilename
+} from '../../core';
+import { useLineageStore } from '../../store/useLineageStore';
+
+export async function copyTextSafe(text: string): Promise<boolean> {
+  try {
+    if (navigator.clipboard?.writeText) {
+      await navigator.clipboard.writeText(text);
+      return true;
+    }
+  } catch {
+    // Fallback below
+  }
+  try {
+    const ta = document.createElement('textarea');
+    ta.value = text;
+    ta.setAttribute('readonly', '');
+    ta.style.position = 'fixed';
+    ta.style.left = '-9999px';
+    document.body.appendChild(ta);
+    ta.select();
+    const ok = document.execCommand('copy');
+    ta.remove();
+    return Boolean(ok);
+  } catch {
+    return false;
+  }
+}
+
+function getExportContext() {
+  const st = useLineageStore.getState();
+  const model = st.diffState ? st.diffState.mergedModel : st.model;
+  const hs = computeHighlightState(model, {
+    selectedCol: st.selectedCol,
+    selectedNodeId: st.selectedNodeId,
+    hoveredNodeId: st.hoveredNodeId,
+    searchQuery: st.searchQuery,
+    hiddenLayers: st.hiddenLayers,
+    maxHops: st.maxHops
+  });
+  return { st, model, hs };
+}
+
+export function triggerDownload(blob: Blob, filename: string): void {
+  const url = URL.createObjectURL(blob);
+  const a = document.createElement('a');
+  a.href = url;
+  a.download = filename;
+  a.click();
+  setTimeout(() => URL.revokeObjectURL(url), 500);
+}
+
+export function exportSvgAction(): void {
+  const { st, model, hs } = getExportContext();
+  try {
+    const { svgString } = buildExportSvg(model, hs, st.hiddenLayers, st.hideUnrelated, st.theme);
+    triggerDownload(
+      new Blob([svgString], { type: 'image/svg+xml;charset=utf-8' }),
+      `${slugifyFilename(model.title)}.svg`
+    );
+    st.setStatus('Exported vector SVG', 'ok');
+    st.showToast('Exported vector SVG', 'ok');
+  } catch (err) {
+    st.showToast(`SVG export error: ${(err as Error).message}`, 'err');
+  }
+}
+
+export function exportPngAction(): void {
+  const { st, model, hs } = getExportContext();
+  try {
+    const { svgString, width, height } = buildExportSvg(
+      model,
+      hs,
+      st.hiddenLayers,
+      st.hideUnrelated,
+      st.theme
+    );
+    const scale = 2;
+    const canvas = document.createElement('canvas');
+    canvas.width = width * scale;
+    canvas.height = height * scale;
+    const ctx = canvas.getContext('2d');
+    if (!ctx) throw new Error('Canvas 2D unavailable.');
+    const svgBlob = new Blob([svgString], { type: 'image/svg+xml;charset=utf-8' });
+    const url = URL.createObjectURL(svgBlob);
+    const img = new Image();
+    img.onload = () => {
+      ctx.scale(scale, scale);
+      ctx.drawImage(img, 0, 0);
+      URL.revokeObjectURL(url);
+      canvas.toBlob(pngBlob => {
+        if (!pngBlob) {
+          st.showToast('PNG rasterization failed', 'err');
+          return;
+        }
+        triggerDownload(pngBlob, `${slugifyFilename(model.title)}.png`);
+        st.setStatus(`Exported PNG (${canvas.width}x${canvas.height})`, 'ok');
+        st.showToast(`Exported PNG (${canvas.width}x${canvas.height})`, 'ok');
+      }, 'image/png');
+    };
+    img.onerror = () => {
+      URL.revokeObjectURL(url);
+      st.showToast('PNG export failed to rasterize SVG', 'err');
+    };
+    img.src = url;
+  } catch (err) {
+    st.showToast(`PNG export error: ${(err as Error).message}`, 'err');
+  }
+}
+
+export function generateMermaidAction(): { code: string; tableCount: number; edgeCount: number } {
+  const { st, model, hs } = getExportContext();
+  return buildMermaidCode(model, hs, st.hiddenLayers, st.hideUnrelated);
+}
+
+export async function shareDiagramAction(): Promise<void> {
+  const st = useLineageStore.getState();
+  try {
+    const encoded = await encodeSharePayload(st.sourceText);
+    const nextHash = '#d=' + encoded;
+    window.history.replaceState(null, '', nextHash);
+    const copied = await copyTextSafe(window.location.href);
+    st.setStatus(
+      copied
+        ? `Share URL copied (${window.location.href.length} chars)`
+        : `Share URL ready in address bar (${window.location.href.length} chars)`,
+      'ok'
+    );
+    st.showToast(copied ? 'Share URL copied to clipboard' : 'Share URL ready in address bar', 'ok');
+  } catch (err) {
+    st.showToast(`Share error: ${(err as Error).message}`, 'err');
+  }
+}

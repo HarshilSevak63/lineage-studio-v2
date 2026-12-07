@@ -1,0 +1,59 @@
+@import "tailwindcss";
+@import "@xyflow/react/dist/style.css";
+
+:root,
+[data-theme="dark"] {
+  color-scheme: dark;
+  --bg-canvas: #09090b;
+  --bg-grid: #27272a;
+  --bg-surface: #111114;
+  --bg-elevated: #18181b;
+  --bg-hud: rgba(24, 24, 27, 0.84);
+  --border-hairline: rgba(255, 255, 255, 0.09);
+  --border-strong: rgba(255, 255, 255, 0.16);
+  --text-primary: #f4f4f5;
+  --text-secondary: #a1a1aa;
+  --text-muted: #71717a;
+  --accent: #10b981;
+  --accent-soft: rgba(16, 185, 129, 0.15);
+  --accent-text: #34d399;
+  --trace-up: #f59e0b;
+  --trace-up-text: #fcd34d;
+  --trace-down: #06b6d4;
+  --trace-down-text: #67e8f9;
+  --font-sans: "Plus Jakarta Sans", system-ui, -apple-system, sans-serif;
+  --font-mono: "JetBrains Mono", ui-monospace, SFMono-Regular, monospace;
+}
+
+[data-theme="light"] {
+  color-scheme: light;
+  --bg-canvas: #f5f3ee;
+  --bg-grid: #d6d2c8;
+  --bg-surface: #ffffff;
+  --bg-elevated: #faf8f4;
+  --bg-hud: rgba(255, 255, 255, 0.88);
+  --border-hairline: #e4e0d8;
+  --border-strong: #c8c2b6;
+  --text-primary: #18181b;
+  --text-secondary: #52525b;
+  --text-muted: #71717a;
+  --accent: #059669;
+  --accent-soft: rgba(5, 150, 105, 0.12);
+  --accent-text: #047857;
+  --trace-up: #d97706;
+  --trace-up-text: #92400e;
+  --trace-down: #0284c7;
+  --trace-down-text: #075985;
+}
+
+html,
+body,
+#root {
+  height: 100%;
+  width: 100%;
+  margin: 0;
+  background: var(--bg-canvas);
+  color: var(--text-primary);
+  font-family: var(--font-sans);
+  -webkit-font-smoothing: antialiased;
+}

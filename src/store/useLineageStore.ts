@@ -1,0 +1,939 @@
+import { create } from 'zustand';
+import { temporal } from 'zundo';
+import {
+  autoLayout,
+  computeModelDiff,
+  decodeShareHash,
+  getPresetSource,
+  getTableEffectiveTier,
+  inferDbtCrossLayerEdges,
+  inferLayerFromName,
+  mergeParsedIntoExisting,
+  normalizeModel,
+  parseSource,
+  pickLayersForTables,
+  serializeModelToRaw,
+  toHex6,
+  type DiffState,
+  type LineageEdge,
+  type LineageModel,
+  type MergeSummary,
+  type PresetKey,
+  type RawLineageData,
+  type TableNode,
+  type ThemeMode
+} from '../core';
+
+export const DRAFT_KEY = 'lineage_studio_draft_v1';
+export const THEME_KEY = 'lineage_theme';
+
+export interface EdgeTooltipHover {
+  idx: number;
+  x: number;
+  y: number;
+}
+
+export interface ToastNotice {
+  id: number;
+  message: string;
+  kind: 'ok' | 'err' | 'info';
+}
+
+export interface LineageStoreState {
+  model: LineageModel;
+  sourceText: string;
+  activePreset: PresetKey | null;
+  theme: ThemeMode;
+  statusMessage: string;
+  statusKind: 'ok' | 'err' | 'info';
+  autosaveBadge: string;
+  autosaveSaved: boolean;
+
+  selectedNodeId: string | null;
+  hoveredNodeId: string | null;
+  selectedCol: { nodeId: string; colName: string } | null;
+  selectedEdgeIdx: number | null;
+  hoveredEdge: EdgeTooltipHover | null;
+  pinnedTooltipNodeId: string | null;
+
+  hiddenLayers: Set<string>;
+  maxHops: number;
+  hideUnrelated: boolean;
+  searchQuery: string;
+  expandedNodes: Set<string>;
+
+  editMode: boolean;
+  lockedDrag: boolean;
+  editorOpen: boolean;
+  drawerOpen: boolean;
+  minimapCollapsed: boolean;
+  legendOpen: boolean;
+  commandPaletteOpen: boolean;
+  progressiveEnabled: boolean;
+  revealedMaxTier: number;
+
+  diffState: DiffState | null;
+  toast: ToastNotice | null;
+  initialized: boolean;
+  viewportFitNonce: number;
+
+  init: () => Promise<void>;
+  setTheme: (next?: ThemeMode) => void;
+  showToast: (message: string, kind?: 'ok' | 'err' | 'info') => void;
+  setStatus: (message: string, kind?: 'ok' | 'err' | 'info') => void;
+
+  loadPreset: (key: PresetKey) => void;
+  setSourceDraft: (text: string) => void;
+  applySourceText: (
+    text?: string,
+    forceRelayout?: boolean,
+    savedPositions?: Record<string, { x: number; y: number }> | null
+  ) => boolean;
+  relayout: () => void;
+  autoLinkDbt: () => void;
+  requestFitView: () => void;
+
+  setLayerColor: (layerKey: string, rawColor: string) => void;
+  toggleLayerHidden: (layerKey: string) => void;
+  showAllLayers: () => void;
+  setHideUnrelated: (val: boolean) => void;
+  setMaxHops: (hops: number) => void;
+  setSearchQuery: (q: string) => void;
+  toggleNodeExpanded: (nodeId: string) => void;
+
+  selectNode: (nodeId: string | null) => void;
+  selectCol: (nodeId: string, colName: string) => void;
+  selectEdge: (idx: number | null) => void;
+  clearSelection: () => void;
+  setHoveredNode: (nodeId: string | null) => void;
+  setHoveredEdge: (hover: EdgeTooltipHover | null) => void;
+  setPinnedTooltipNode: (nodeId: string | null) => void;
+
+  setEditMode: (next: boolean) => void;
+  setLockedDrag: (locked: boolean) => void;
+  setEditorOpen: (open: boolean) => void;
+  setDrawerOpen: (open: boolean) => void;
+  setMinimapCollapsed: (collapsed: boolean) => void;
+  setLegendOpen: (open: boolean) => void;
+  setCommandPaletteOpen: (open: boolean) => void;
+  setProgressiveMode: (enabled: boolean) => void;
+  revealNextTier: () => void;
+  collapseToFirstTier: () => void;
+
+  commitNodePositions: (updates: Record<string, { x: number; y: number }>) => void;
+  addTable: (input: {
+    name: string;
+    schema?: string;
+    layer?: string;
+    platform?: string;
+    tags?: string[];
+    meaning?: string;
+    columns?: string[];
+  }) => string | null;
+  deleteTable: (nodeId: string) => void;
+  addColumn: (nodeId: string, colName: string, note?: string) => boolean;
+  deleteColumn: (nodeId: string, colName: string) => void;
+  connectEdge: (input: {
+    fromNode: string;
+    fromCol: string;
+    toNode: string;
+    toCol: string;
+    dotted?: boolean;
+    note?: string;
+  }) => boolean;
+  deleteEdge: (idx: number) => void;
+  deleteSelectedElement: () => void;
+
+  importReplace: (raw: RawLineageData) => void;
+  importMerge: (raw: RawLineageData) => MergeSummary;
+
+  enterDiffMode: (baselineText: string) => void;
+  exitDiffMode: () => void;
+}
+
+const EMPTY_MODEL: LineageModel = {
+  title: 'Lineage Studio',
+  description: '',
+  layers: {},
+  tables: [],
+  edges: [],
+  byId: new Map(),
+  skippedEdges: 0
+};
+
+let toastSeq = 1;
+let toastTimer: ReturnType<typeof setTimeout> | null = null;
+let draftTimer: ReturnType<typeof setTimeout> | null = null;
+
+function persistDraftToStorage(
+  sourceText: string,
+  model: LineageModel,
+  activePreset: PresetKey | null,
+  editorOpen: boolean
+): void {
+  try {
+    const positions: Record<string, { x: number; y: number }> = {};
+    model.tables.forEach(t => {
+      if (t._manual && typeof t.x === 'number' && typeof t.y === 'number') {
+        positions[t.id] = { x: Math.round(t.x), y: Math.round(t.y) };
+      }
+    });
+    localStorage.setItem(
+      DRAFT_KEY,
+      JSON.stringify({
+        source: sourceText,
+        positions,
+        preset: activePreset,
+        editorOpen,
+        updatedAt: Date.now()
+      })
+    );
+  } catch {
+    // Ignore storage quota or SSR errors
+  }
+}
+
+function clearShareHashIfAny(): void {
+  try {
+    if (typeof window !== 'undefined' && window.location.hash.startsWith('#d=')) {
+      window.history.replaceState(null, '', window.location.pathname + window.location.search);
+    }
+  } catch {
+    // Ignore
+  }
+}
+
+function cloneModelForMutation(model: LineageModel): LineageModel {
+  const tables: TableNode[] = model.tables.map(t => ({
+    ...t,
+    cols: t.cols.map(c => ({ ...c }))
+  }));
+  const edges: LineageEdge[] = model.edges.map((e, i) => ({ ...e, idx: i }));
+  return {
+    ...model,
+    layers: Object.fromEntries(
+      Object.entries(model.layers).map(([k, v]) => [k, { ...v }])
+    ),
+    tables,
+    edges,
+    byId: new Map(tables.map(t => [t.id, t]))
+  };
+}
+
+function makeCleanColumn(val: string, note = ''): { name: string; note: string } {
+  return { name: val.trim(), note: note.trim() };
+}
+
+export const useLineageStore = create<LineageStoreState>()(
+  temporal(
+    (set, get) => {
+      const commitModelMutation = (
+        nextModel: LineageModel,
+        statusMessage: string,
+        nextPreset: PresetKey | null = null
+      ) => {
+        const serialized = JSON.stringify(serializeModelToRaw(nextModel), null, 2);
+        const editorOpen = get().editorOpen;
+        clearShareHashIfAny();
+        persistDraftToStorage(serialized, nextModel, nextPreset, editorOpen);
+        set({
+          model: nextModel,
+          sourceText: serialized,
+          activePreset: nextPreset,
+          statusMessage,
+          statusKind: 'ok',
+          autosaveBadge: 'Saved locally',
+          autosaveSaved: true
+        });
+      };
+
+      return {
+        model: EMPTY_MODEL,
+        sourceText: '',
+        activePreset: 'ecommerce',
+        theme: 'dark',
+        statusMessage: '',
+        statusKind: 'info',
+        autosaveBadge: '',
+        autosaveSaved: true,
+
+        selectedNodeId: null,
+        hoveredNodeId: null,
+        selectedCol: null,
+        selectedEdgeIdx: null,
+        hoveredEdge: null,
+        pinnedTooltipNodeId: null,
+
+        hiddenLayers: new Set(),
+        maxHops: Infinity,
+        hideUnrelated: true,
+        searchQuery: '',
+        expandedNodes: new Set(),
+
+        editMode: false,
+        lockedDrag: false,
+        editorOpen: false,
+        drawerOpen: false,
+        minimapCollapsed: false,
+        legendOpen: false,
+        commandPaletteOpen: false,
+        progressiveEnabled: false,
+        revealedMaxTier: 0,
+
+        diffState: null,
+        toast: null,
+        initialized: false,
+        viewportFitNonce: 0,
+
+        init: async () => {
+          if (get().initialized) return;
+          let theme: ThemeMode = 'dark';
+          try {
+            const saved = localStorage.getItem(THEME_KEY);
+            if (saved === 'light' || saved === 'dark') theme = saved;
+          } catch {
+            // Ignore
+          }
+          if (typeof document !== 'undefined') {
+            document.documentElement.setAttribute('data-theme', theme);
+          }
+          set({ theme });
+
+          if (typeof window !== 'undefined' && window.location.hash.startsWith('#d=')) {
+            try {
+              const decoded = await decodeShareHash(window.location.hash);
+              if (decoded) {
+                get().applySourceText(decoded, false, null);
+                useLineageStore.temporal.getState().clear();
+                set({
+                  activePreset: null,
+                  autosaveBadge: 'Shared URL',
+                  statusMessage: 'Loaded diagram from shared URL',
+                  statusKind: 'ok',
+                  initialized: true
+                });
+                return;
+              }
+            } catch (err) {
+              set({
+                statusMessage: `Share URL error: ${(err as Error).message}`,
+                statusKind: 'err'
+              });
+            }
+          }
+
+          try {
+            const rawDraft = localStorage.getItem(DRAFT_KEY);
+            if (rawDraft) {
+              const draft = JSON.parse(rawDraft) as {
+                source?: string;
+                positions?: Record<string, { x: number; y: number }>;
+                preset?: PresetKey | null;
+                editorOpen?: boolean;
+              };
+              if (draft && typeof draft.source === 'string' && draft.source.trim()) {
+                const ok = get().applySourceText(draft.source, false, draft.positions || null);
+                if (ok) {
+                  useLineageStore.temporal.getState().clear();
+                  set({
+                    activePreset: draft.preset ?? null,
+                    editorOpen: typeof draft.editorOpen === 'boolean' ? draft.editorOpen : false,
+                    autosaveBadge: 'Restored draft',
+                    autosaveSaved: true,
+                    initialized: true
+                  });
+                  return;
+                }
+              }
+            }
+          } catch {
+            // Fall through to default preset
+          }
+
+          get().loadPreset('ecommerce');
+          useLineageStore.temporal.getState().clear();
+          set({ initialized: true });
+        },
+
+        setTheme: next => {
+          const theme: ThemeMode = next || (get().theme === 'dark' ? 'light' : 'dark');
+          if (typeof document !== 'undefined') {
+            document.documentElement.setAttribute('data-theme', theme);
+          }
+          try {
+            localStorage.setItem(THEME_KEY, theme);
+          } catch {
+            // Ignore
+          }
+          set({ theme });
+        },
+
+        showToast: (message, kind = 'ok') => {
+          const id = ++toastSeq;
+          set({ toast: { id, message, kind } });
+          if (toastTimer) clearTimeout(toastTimer);
+          toastTimer = setTimeout(() => {
+            if (get().toast?.id === id) set({ toast: null });
+          }, 2600);
+        },
+
+        setStatus: (message, kind = 'info') => set({ statusMessage: message, statusKind: kind }),
+
+        loadPreset: key => {
+          clearShareHashIfAny();
+          const src = getPresetSource(key);
+          get().applySourceText(src, true, null);
+          persistDraftToStorage(src, get().model, key, get().editorOpen);
+          set({
+            activePreset: key,
+            autosaveBadge: 'Saved locally',
+            autosaveSaved: true
+          });
+        },
+
+        setSourceDraft: text => {
+          clearShareHashIfAny();
+          set({
+            sourceText: text,
+            activePreset: null,
+            autosaveBadge: 'Editing...',
+            autosaveSaved: false
+          });
+          if (draftTimer) clearTimeout(draftTimer);
+          draftTimer = setTimeout(() => {
+            const st = get();
+            persistDraftToStorage(st.sourceText, st.model, st.activePreset, st.editorOpen);
+            set({ autosaveBadge: 'Saved locally', autosaveSaved: true });
+          }, 400);
+        },
+
+        applySourceText: (text, forceRelayout = false, savedPositions = null) => {
+          const src = text ?? get().sourceText;
+          try {
+            const next = parseSource(src);
+            if (forceRelayout || next._autoUpgradedDbt) {
+              next.tables.forEach(t => {
+                t._manual = false;
+              });
+            } else if (savedPositions && typeof savedPositions === 'object') {
+              next.tables.forEach(t => {
+                const p = savedPositions[t.id];
+                if (p && typeof p.x === 'number' && typeof p.y === 'number') {
+                  t.x = p.x;
+                  t.y = p.y;
+                  t._manual = true;
+                }
+              });
+            }
+            autoLayout(next, false);
+            const nextText = next._autoUpgradedDbt
+              ? JSON.stringify(serializeModelToRaw(next), null, 2)
+              : src;
+            const warn = next.skippedEdges
+              ? ` (${next.skippedEdges} skipped edge ref${next.skippedEdges > 1 ? 's' : ''})`
+              : '';
+            const tiers = next.tables.map(t => getTableEffectiveTier(t));
+            const minTier = tiers.length ? Math.min(...tiers) : 0;
+            set(state => ({
+              model: next,
+              sourceText: nextText,
+              selectedNodeId: null,
+              hoveredNodeId: null,
+              selectedCol: null,
+              selectedEdgeIdx: null,
+              hoveredEdge: null,
+              pinnedTooltipNodeId: null,
+              hiddenLayers: new Set(),
+              maxHops: Infinity,
+              expandedNodes: new Set(),
+              diffState: null,
+              drawerOpen: false,
+              revealedMaxTier: minTier,
+              statusMessage: `Rendered ${next.tables.length} tables · ${next.edges.length} edges (${next._format})${warn}`,
+              statusKind: 'ok',
+              viewportFitNonce: state.viewportFitNonce + 1
+            }));
+            persistDraftToStorage(nextText, next, get().activePreset, get().editorOpen);
+            return true;
+          } catch (err) {
+            set({
+              statusMessage: `Error: ${(err as Error).message}`,
+              statusKind: 'err'
+            });
+            return false;
+          }
+        },
+
+        relayout: () => {
+          const next = cloneModelForMutation(get().model);
+          next.tables.forEach(t => {
+            t._manual = false;
+          });
+          autoLayout(next, true);
+          const nextText = JSON.stringify(serializeModelToRaw(next), null, 2);
+          persistDraftToStorage(nextText, next, get().activePreset, get().editorOpen);
+          set(state => ({
+            model: next,
+            sourceText: nextText,
+            statusMessage: 'Auto-layout re-applied',
+            statusKind: 'ok',
+            viewportFitNonce: state.viewportFitNonce + 1
+          }));
+        },
+
+        autoLinkDbt: () => {
+          const cur = get().model;
+          if (!cur.tables.length) {
+            set({ statusMessage: 'No tables loaded to classify & link.', statusKind: 'err' });
+            return;
+          }
+          let reclassified = 0;
+          const cleanTables = cur.tables.map(t => {
+            const inf = inferLayerFromName(t.name, t.schema || '');
+            const nextLayer =
+              inf !== 'core' || /^(dim|fct)_/i.test(t.name) ? inf : t.layer || 'core';
+            if (nextLayer !== t.layer) reclassified++;
+            return {
+              id: t.id,
+              name: t.name,
+              schema: t.schema || '',
+              layer: nextLayer,
+              meaning: t.meaning || '',
+              ...(t.notes ? { notes: t.notes } : {}),
+              columns: t.cols.map(c => (c.note ? { name: c.name, note: c.note } : c.name))
+            };
+          });
+          const cleanEdges = cur.edges.map(ed => ({
+            from: ed.fromCol ? `${ed.fromNode}.${ed.fromCol}` : ed.fromNode,
+            to: ed.toCol ? `${ed.toNode}.${ed.toCol}` : ed.toNode,
+            ...(ed.dotted ? { dotted: true } : {}),
+            ...(ed.note ? { note: ed.note } : {})
+          }));
+          const addedEdges = inferDbtCrossLayerEdges(cleanTables, cleanEdges);
+          const nextRaw: RawLineageData = {
+            title: cur.title || 'dbt Lineage',
+            description: `${cleanTables.length} tables · ${cleanEdges.length} edges`,
+            layers: pickLayersForTables(cleanTables, cur.layers),
+            tables: cleanTables,
+            edges: cleanEdges
+          };
+          const nextModel = normalizeModel(nextRaw);
+          autoLayout(nextModel, true);
+          const nextText = JSON.stringify(nextRaw, null, 2);
+          commitModelMutation(
+            nextModel,
+            `dbt Link: ${reclassified} layer updates · +${addedEdges} inferred links`,
+            null
+          );
+          set(state => ({
+            sourceText: nextText,
+            viewportFitNonce: state.viewportFitNonce + 1
+          }));
+          get().showToast(
+            `Separated ${Object.keys(nextRaw.layers || {}).length} layers · +${addedEdges} links`,
+            'ok'
+          );
+        },
+
+        requestFitView: () => set(s => ({ viewportFitNonce: s.viewportFitNonce + 1 })),
+
+        setLayerColor: (layerKey, rawColor) => {
+          const hex6 = toHex6(rawColor);
+          const next = cloneModelForMutation(get().model);
+          const layer = next.layers[layerKey];
+          if (!layer) return;
+          layer.color = hex6;
+          commitModelMutation(next, `Updated ${layer.label} color to ${hex6}`, null);
+          get().showToast(`${layer.label} color updated`, 'ok');
+        },
+
+        toggleLayerHidden: layerKey => {
+          const hidden = new Set(get().hiddenLayers);
+          if (hidden.has(layerKey)) hidden.delete(layerKey);
+          else hidden.add(layerKey);
+          set({ hiddenLayers: hidden, selectedEdgeIdx: null });
+        },
+
+        showAllLayers: () => set({ hiddenLayers: new Set(), selectedEdgeIdx: null }),
+        setHideUnrelated: val => set({ hideUnrelated: val }),
+        setMaxHops: hops => set({ maxHops: hops }),
+        setSearchQuery: q => set({ searchQuery: q, selectedNodeId: null, selectedCol: null }),
+
+        toggleNodeExpanded: nodeId => {
+          const next = new Set(get().expandedNodes);
+          if (next.has(nodeId)) next.delete(nodeId);
+          else next.add(nodeId);
+          set({ expandedNodes: next });
+        },
+
+        selectNode: nodeId => {
+          if (!nodeId) {
+            get().clearSelection();
+            return;
+          }
+          const { selectedNodeId, selectedCol } = get();
+          if (selectedNodeId === nodeId && !selectedCol) {
+            set({ selectedNodeId: null, drawerOpen: false });
+          } else {
+            set({
+              selectedNodeId: nodeId,
+              selectedCol: null,
+              selectedEdgeIdx: null,
+              drawerOpen: true
+            });
+          }
+        },
+
+        selectCol: (nodeId, colName) => {
+          const cur = get().selectedCol;
+          if (cur && cur.nodeId === nodeId && cur.colName === colName) {
+            set({ selectedCol: null, drawerOpen: false });
+          } else {
+            set({
+              selectedCol: { nodeId, colName },
+              selectedNodeId: nodeId,
+              selectedEdgeIdx: null,
+              drawerOpen: true
+            });
+          }
+        },
+
+        selectEdge: idx => {
+          if (idx === null) {
+            set({ selectedEdgeIdx: null });
+            return;
+          }
+          set({
+            selectedEdgeIdx: idx,
+            selectedNodeId: null,
+            selectedCol: null,
+            drawerOpen: true
+          });
+        },
+
+        clearSelection: () =>
+          set({
+            selectedNodeId: null,
+            selectedCol: null,
+            selectedEdgeIdx: null,
+            hoveredNodeId: null,
+            hoveredEdge: null,
+            pinnedTooltipNodeId: null,
+            drawerOpen: false
+          }),
+
+        setHoveredNode: nodeId => set({ hoveredNodeId: nodeId }),
+        setHoveredEdge: hover => set({ hoveredEdge: hover }),
+        setPinnedTooltipNode: nodeId => set({ pinnedTooltipNodeId: nodeId }),
+
+        setEditMode: next => {
+          if (next && get().diffState) get().exitDiffMode();
+          set({ editMode: next });
+        },
+        setLockedDrag: locked => set({ lockedDrag: locked }),
+        setEditorOpen: open => {
+          set({ editorOpen: open });
+          const st = get();
+          persistDraftToStorage(st.sourceText, st.model, st.activePreset, open);
+        },
+        setDrawerOpen: open => set({ drawerOpen: open }),
+        setMinimapCollapsed: collapsed => set({ minimapCollapsed: collapsed }),
+        setLegendOpen: open => set({ legendOpen: open }),
+        setCommandPaletteOpen: open => set({ commandPaletteOpen: open }),
+        setProgressiveMode: enabled => {
+          const tiers = get().model.tables.map(t => getTableEffectiveTier(t));
+          const minTier = tiers.length ? Math.min(...tiers) : 0;
+          set(state => ({
+            progressiveEnabled: enabled,
+            revealedMaxTier: minTier,
+            viewportFitNonce: state.viewportFitNonce + 1
+          }));
+        },
+        revealNextTier: () => {
+          const st = get();
+          const tiers = Array.from(new Set(st.model.tables.map(t => getTableEffectiveTier(t)))).sort(
+            (a, b) => a - b
+          );
+          const next = tiers.find(t => t > st.revealedMaxTier);
+          if (next === undefined) return;
+          set(state => ({
+            revealedMaxTier: next,
+            viewportFitNonce: state.viewportFitNonce + 1
+          }));
+        },
+        collapseToFirstTier: () => {
+          const tiers = get().model.tables.map(t => getTableEffectiveTier(t));
+          const minTier = tiers.length ? Math.min(...tiers) : 0;
+          set(state => ({
+            revealedMaxTier: minTier,
+            viewportFitNonce: state.viewportFitNonce + 1
+          }));
+        },
+
+        commitNodePositions: updates => {
+          const keys = Object.keys(updates);
+          if (!keys.length) return;
+          const next = cloneModelForMutation(get().model);
+          let moved = false;
+          keys.forEach(id => {
+            const tbl = next.byId.get(id);
+            const p = updates[id];
+            if (tbl && p) {
+              const rx = Math.round(p.x);
+              const ry = Math.round(p.y);
+              if (tbl.x !== rx || tbl.y !== ry || !tbl._manual) {
+                tbl.x = rx;
+                tbl.y = ry;
+                tbl._manual = true;
+                moved = true;
+              }
+            }
+          });
+          if (!moved) return;
+          commitModelMutation(next, `Updated ${keys.length} table position(s)`, get().activePreset);
+        },
+
+        addTable: input => {
+          const cleanName = input.name.trim();
+          if (!cleanName) return null;
+          const next = cloneModelForMutation(get().model);
+          let baseId = cleanName.toLowerCase().replace(/[^a-z0-9_]+/g, '_');
+          if (!baseId) baseId = 'table';
+          let uid = baseId;
+          let suffix = 2;
+          while (next.byId.has(uid)) uid = `${baseId}_${suffix++}`;
+
+          const layer = input.layer || inferLayerFromName(cleanName, input.schema || '');
+          const cols = (input.columns || [])
+            .map(c => c.trim())
+            .filter(Boolean)
+            .map(c => ({ name: c, note: '' }));
+          const maxX = next.tables.reduce((m, t) => Math.max(m, t.x ?? 40), 40);
+          const tbl: TableNode = {
+            id: uid,
+            name: cleanName,
+            schema: (input.schema || '').trim(),
+            layer,
+            ...(input.platform ? { platform: input.platform } : {}),
+            tags: input.tags || [],
+            meaning: (input.meaning || cleanName).trim(),
+            notes: '',
+            cols,
+            rank: null,
+            x: maxX + 120,
+            y: 80,
+            _manual: true
+          };
+          next.tables.push(tbl);
+          next.byId.set(uid, tbl);
+          next.layers = pickLayersForTables(next.tables, next.layers);
+          commitModelMutation(next, `Added table ${cleanName}`);
+          set({ selectedNodeId: uid, drawerOpen: true });
+          get().showToast(`Added table ${cleanName}`, 'ok');
+          return uid;
+        },
+
+        deleteTable: nodeId => {
+          const cur = get().model;
+          const target = cur.byId.get(nodeId);
+          if (!target) return;
+          const next = cloneModelForMutation(cur);
+          next.tables = next.tables.filter(t => t.id !== nodeId);
+          next.edges = next.edges
+            .filter(ed => ed.fromNode !== nodeId && ed.toNode !== nodeId)
+            .map((ed, i) => ({ ...ed, idx: i }));
+          next.byId = new Map(next.tables.map(t => [t.id, t]));
+          set({
+            selectedNodeId: null,
+            hoveredNodeId: null,
+            selectedCol: null,
+            selectedEdgeIdx: null,
+            pinnedTooltipNodeId: null,
+            drawerOpen: false
+          });
+          commitModelMutation(next, `Deleted table ${target.name}`);
+          get().showToast(`Deleted table ${target.name}`, 'ok');
+        },
+
+        addColumn: (nodeId, colName, note = '') => {
+          const clean = makeCleanColumn(colName, note);
+          if (!clean.name) return false;
+          const next = cloneModelForMutation(get().model);
+          const tbl = next.byId.get(nodeId);
+          if (!tbl || tbl.cols.some(c => c.name === clean.name)) return false;
+          tbl.cols.push(clean);
+          commitModelMutation(next, `Added column ${tbl.name}.${clean.name}`);
+          get().showToast(`Added ${clean.name}`, 'ok');
+          return true;
+        },
+
+        deleteColumn: (nodeId, colName) => {
+          const next = cloneModelForMutation(get().model);
+          const tbl = next.byId.get(nodeId);
+          if (!tbl) return;
+          tbl.cols = tbl.cols.filter(c => c.name !== colName);
+          next.edges = next.edges
+            .filter(
+              ed =>
+                !(
+                  (ed.fromNode === nodeId && ed.fromCol === colName) ||
+                  (ed.toNode === nodeId && ed.toCol === colName)
+                )
+            )
+            .map((ed, i) => ({ ...ed, idx: i }));
+          set({ selectedCol: null, selectedEdgeIdx: null, drawerOpen: false });
+          commitModelMutation(next, `Removed column ${tbl.name}.${colName}`);
+          get().showToast(`Removed column ${colName}`, 'ok');
+        },
+
+        connectEdge: ({ fromNode, fromCol, toNode, toCol, dotted = false, note = '' }) => {
+          if (!fromNode || !toNode) return false;
+          if (fromNode === toNode && fromCol === toCol) return false;
+          const next = cloneModelForMutation(get().model);
+          if (
+            next.edges.some(
+              e =>
+                e.fromNode === fromNode &&
+                e.fromCol === fromCol &&
+                e.toNode === toNode &&
+                e.toCol === toCol
+            )
+          ) {
+            return false;
+          }
+          next.edges.push({
+            idx: next.edges.length,
+            fromNode,
+            fromCol,
+            toNode,
+            toCol,
+            dotted,
+            note
+          });
+          commitModelMutation(next, `Connected ${fromNode}.${fromCol} → ${toNode}.${toCol}`);
+          get().showToast(`Connected ${fromCol} → ${toCol}`, 'ok');
+          return true;
+        },
+
+        deleteEdge: idx => {
+          const cur = get().model;
+          const ed = cur.edges[idx];
+          if (!ed) return;
+          const next = cloneModelForMutation(cur);
+          next.edges = next.edges.filter((_, i) => i !== idx).map((e, i) => ({ ...e, idx: i }));
+          set({ selectedEdgeIdx: null, hoveredEdge: null, drawerOpen: false });
+          commitModelMutation(
+            next,
+            `Deleted edge ${ed.fromNode}.${ed.fromCol} → ${ed.toNode}.${ed.toCol}`
+          );
+          get().showToast('Deleted lineage edge', 'ok');
+        },
+
+        deleteSelectedElement: () => {
+          const st = get();
+          if (st.diffState) {
+            st.showToast('Exit Diff mode before deleting elements.', 'err');
+            return;
+          }
+          if (st.selectedEdgeIdx !== null) {
+            st.deleteEdge(st.selectedEdgeIdx);
+          } else if (st.selectedCol) {
+            st.deleteColumn(st.selectedCol.nodeId, st.selectedCol.colName);
+          } else if (st.selectedNodeId) {
+            st.deleteTable(st.selectedNodeId);
+          }
+        },
+
+        importReplace: raw => {
+          const next = normalizeModel(raw);
+          autoLayout(next, true);
+          const nextText = JSON.stringify(serializeModelToRaw(next), null, 2);
+          clearShareHashIfAny();
+          persistDraftToStorage(nextText, next, null, get().editorOpen);
+          set(state => ({
+            model: next,
+            sourceText: nextText,
+            activePreset: null,
+            selectedNodeId: null,
+            selectedCol: null,
+            selectedEdgeIdx: null,
+            diffState: null,
+            statusMessage: `Imported ${next.tables.length} tables · ${next.edges.length} edges`,
+            statusKind: 'ok',
+            autosaveBadge: 'Saved locally',
+            autosaveSaved: true,
+            viewportFitNonce: state.viewportFitNonce + 1
+          }));
+          get().showToast(
+            `Imported ${next.tables.length} tables · ${next.edges.length} edges`,
+            'ok'
+          );
+        },
+
+        importMerge: raw => {
+          const summary = mergeParsedIntoExisting(get().model, raw);
+          const next = normalizeModel(summary.mergedRaw);
+          autoLayout(next, false);
+          const nextText = JSON.stringify(summary.mergedRaw, null, 2);
+          clearShareHashIfAny();
+          persistDraftToStorage(nextText, next, null, get().editorOpen);
+          set(state => ({
+            model: next,
+            sourceText: nextText,
+            activePreset: null,
+            selectedNodeId: null,
+            selectedCol: null,
+            selectedEdgeIdx: null,
+            diffState: null,
+            statusMessage: `Merged import: +${summary.addedTables} tables, +${summary.addedEdges} edges (Total ${next.tables.length} · ${next.edges.length})`,
+            statusKind: 'ok',
+            autosaveBadge: 'Saved locally',
+            autosaveSaved: true,
+            viewportFitNonce: state.viewportFitNonce + 1
+          }));
+          get().showToast(
+            `Added ${summary.addedTables} tables · ${summary.addedEdges} edges (Total: ${next.tables.length})`,
+            'ok'
+          );
+          return summary;
+        },
+
+        enterDiffMode: baselineText => {
+          const baseline = parseSource(baselineText);
+          const diff = computeModelDiff(get().model, baseline);
+          autoLayout(diff.mergedModel, false);
+          set(state => ({
+            diffState: diff,
+            editMode: false,
+            selectedNodeId: null,
+            selectedCol: null,
+            selectedEdgeIdx: null,
+            statusMessage: `Diff vs "${diff.baselineTitle}": +${diff.addedNodes.size}/-${diff.removedNodes.size} tables · +${diff.addedEdges.size}/-${diff.removedEdges.size} edges`,
+            statusKind: 'ok',
+            viewportFitNonce: state.viewportFitNonce + 1
+          }));
+          get().showToast(`Diff mode active vs "${diff.baselineTitle}"`, 'ok');
+        },
+
+        exitDiffMode: () => {
+          if (!get().diffState) return;
+          set(state => ({
+            diffState: null,
+            statusMessage: 'Exited Diff Mode',
+            statusKind: 'ok',
+            viewportFitNonce: state.viewportFitNonce + 1
+          }));
+        }
+      };
+    },
+    {
+      limit: 40,
+      partialize: state => ({
+        model: state.model,
+        sourceText: state.sourceText,
+        activePreset: state.activePreset
+      }),
+      equality: (past, current) => past.model === current.model
+    }
+  )
+);

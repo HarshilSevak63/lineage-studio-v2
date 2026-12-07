@@ -1,0 +1,120 @@
+import { describe, expect, it } from 'vitest';
+import {
+  autoLayout,
+  buildExportSvg,
+  buildMermaidCode,
+  computeHighlightState,
+  computeModelDiff,
+  decodeShareHash,
+  encodeSharePayload,
+  getColGraph,
+  getDownstreamImpact,
+  getEcommerceDataset,
+  normalizeModel
+} from '../index';
+
+describe('Domain autoLayout, traversal, diff & exporters', () => {
+  it('aligns intra-layer FK siblings in same tier and puts core/finance/marketing in mart column', () => {
+    const m = normalizeModel({
+      tables: [
+        { id: 'raw_customers', name: 'raw_customers', layer: 'source', columns: ['customer_id'] },
+        { id: 'raw_orders', name: 'raw_orders', layer: 'source', columns: ['order_id', { name: 'customer_id', note: 'Foreign key to raw_customers' }] },
+        { id: 'stg_customers', name: 'stg_customers', layer: 'staging', columns: ['customer_id'] },
+        { id: 'stg_orders', name: 'stg_orders', layer: 'staging', columns: ['order_id', 'customer_id'] },
+        { id: 'int_orders_enriched', name: 'int_orders_enriched', layer: 'intermediate', columns: ['order_id'] },
+        { id: 'fct_orders', name: 'fct_orders', layer: 'core', columns: ['order_id'] },
+        { id: 'fin_rev', name: 'fin_rev', layer: 'finance', meaning: 'Daily order revenue', columns: ['order_date'] },
+        { id: 'mkt_seg', name: 'mkt_seg', layer: 'marketing', columns: ['customer_id'] }
+      ],
+      edges: [{ from: 'stg_customers.customer_id', to: 'stg_orders.customer_id' }]
+    });
+    autoLayout(m, true);
+    expect(m.byId.get('raw_customers')?._rank).toBe(0);
+    expect(m.byId.get('raw_orders')?._rank).toBe(0);
+    expect(m.byId.get('stg_orders')?._rank).toBe(1);
+    expect(m.byId.get('int_orders_enriched')?._rank).toBe(2);
+    expect(m.byId.get('fct_orders')?._rank).toBe(3);
+    expect(m.byId.get('fin_rev')?._rank).toBe(3);
+    expect(m.byId.get('mkt_seg')?._rank).toBe(3);
+    expect(m.byId.get('fin_rev')?.x).toBe(m.byId.get('fct_orders')?.x);
+    expect(m.byId.get('mkt_seg')?.x).toBe(m.byId.get('fct_orders')?.x);
+  });
+
+  it('places mart downstream of fct_orders left-to-right even without explicit rank hints', () => {
+    const m = normalizeModel({
+      tables: [
+        { id: 'raw_orders', name: 'raw_orders', layer: 'source', columns: ['order_id'] },
+        { id: 'stg_orders', name: 'stg_orders', layer: 'staging', columns: ['order_id'] },
+        { id: 'fct_orders', name: 'fct_orders', layer: 'core', columns: ['order_id'] },
+        { id: 'mart_daily_revenue', name: 'mart_daily_revenue', layer: 'mart', columns: ['order_id'] },
+        { id: 'exec_revenue_dashboard', name: 'exec_revenue_dashboard', layer: 'final', columns: ['order_id'] }
+      ],
+      edges: [
+        { from: 'raw_orders.order_id', to: 'stg_orders.order_id' },
+        { from: 'stg_orders.order_id', to: 'fct_orders.order_id' },
+        { from: 'fct_orders.order_id', to: 'mart_daily_revenue.order_id' },
+        { from: 'mart_daily_revenue.order_id', to: 'exec_revenue_dashboard.order_id' }
+      ]
+    });
+    autoLayout(m, true);
+    expect((m.byId.get('fct_orders')?.x ?? 0)).toBeGreaterThan(m.byId.get('stg_orders')?.x ?? 0);
+    expect((m.byId.get('mart_daily_revenue')?.x ?? 0)).toBeGreaterThan(m.byId.get('fct_orders')?.x ?? 0);
+    expect((m.byId.get('exec_revenue_dashboard')?.x ?? 0)).toBeGreaterThan(m.byId.get('mart_daily_revenue')?.x ?? 0);
+  });
+
+  it('bounds column lineage by hop depth and calculates downstream impact', () => {
+    const m = normalizeModel(getEcommerceDataset());
+    const all = getColGraph(m, 'fct_orders', 'net_revenue_usd', Infinity);
+    const hop1 = getColGraph(m, 'fct_orders', 'net_revenue_usd', 1);
+    expect(all.nodes.size).toBeGreaterThan(hop1.nodes.size);
+    expect(hop1.upEdges.size).toBe(2);
+    expect(hop1.downEdges.size).toBe(2);
+
+    const impact = getDownstreamImpact(m, 'src_orders', 'gross_amount');
+    expect(impact.tableCount).toBe(4);
+    expect(impact.colCount).toBe(6);
+    expect(impact.maxDepth).toBe(4);
+    expect(impact.terminals).toHaveLength(2);
+  });
+
+  it('computes structural diff between baseline and updated diagram', () => {
+    const base = normalizeModel(getEcommerceDataset());
+    const curRaw = getEcommerceDataset();
+    curRaw.tables = curRaw.tables!.filter(t => t.id !== 'src_fx');
+    curRaw.tables!.push({ id: 'bi_finance', name: 'bi_finance', layer: 'final', columns: ['net_revenue_usd'] });
+    curRaw.edges!.push({ from: 'mart_rev.total_revenue_usd', to: 'bi_finance.net_revenue_usd' });
+    const cur = normalizeModel(curRaw);
+
+    const diff = computeModelDiff(cur, base);
+    expect(diff.addedNodes.has('bi_finance')).toBe(true);
+    expect(diff.removedNodes.has('src_fx')).toBe(true);
+    expect(diff.mergedModel.byId.has('src_fx')).toBe(true);
+  });
+
+  it('generates SVG, Mermaid, and share URL payloads in both themes', async () => {
+    const m = normalizeModel(getEcommerceDataset());
+    autoLayout(m, true);
+    const hs = computeHighlightState(m, {
+      selectedCol: null,
+      selectedNodeId: null,
+      hoveredNodeId: null,
+      searchQuery: '',
+      hiddenLayers: new Set(),
+      maxHops: Infinity
+    });
+
+    const mmd = buildMermaidCode(m, hs, new Set(), false);
+    expect(mmd.code.startsWith('flowchart LR')).toBe(true);
+    expect(mmd.tableCount).toBe(8);
+
+    const svgDark = buildExportSvg(m, hs, new Set(), false, 'dark');
+    const svgLight = buildExportSvg(m, hs, new Set(), false, 'light');
+    expect(svgDark.svgString).toContain('#09090b');
+    expect(svgLight.svgString).toContain('#f5f3ee');
+
+    const payload = JSON.stringify({ ok: true, name: 'lineage' });
+    const encoded = await encodeSharePayload(payload);
+    const decoded = await decodeShareHash('#d=' + encoded);
+    expect(decoded).toBe(payload);
+  });
+});
