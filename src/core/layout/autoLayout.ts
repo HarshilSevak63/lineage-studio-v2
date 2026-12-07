@@ -1,21 +1,33 @@
-import { COL_GAP, DEFAULT_VISIBLE_COLS, getLayerTier, ROW_GAP } from '../layers';
-import type { LineageModel, TableNode } from '../types';
+import { COL_GAP, getLayerTier, ROW_GAP } from '../layers';
+import type { ColumnViewMode, LineageModel, TableNode } from '../types';
+
+export function getKeyColumns<T extends { isPk?: boolean; isFk?: boolean }>(cols: T[]): T[] {
+  return cols.filter(c => c.isPk || c.isFk);
+}
 
 export function estimateNodeHeight(
   t: Pick<TableNode, 'cols'> & Partial<Pick<TableNode, 'tags' | 'materialization'>>,
-  expanded = false
+  modeOrExpanded: ColumnViewMode | boolean = 'collapsed'
 ): number {
-  const hasExtras = Boolean((t.tags && t.tags.length > 0) || t.materialization);
-  const headerH = hasExtras ? 84 : 64;
-  const vis = expanded ? t.cols.length : Math.min(t.cols.length, DEFAULT_VISIBLE_COLS);
-  const expandFooterH = t.cols.length > DEFAULT_VISIBLE_COLS ? 26 : 0;
-  return headerH + vis * 28 + expandFooterH + 14;
+  const mode: ColumnViewMode =
+    typeof modeOrExpanded === 'boolean' ? (modeOrExpanded ? 'all' : 'collapsed') : modeOrExpanded;
+  const hasExtras = Boolean(t.tags && t.tags.length > 0);
+  const headerH = hasExtras ? 92 : 74;
+  let vis = 0;
+  if (mode === 'all') {
+    vis = t.cols.length;
+  } else if (mode === 'keys') {
+    const keyCnt = getKeyColumns(t.cols).length;
+    vis = keyCnt > 0 ? keyCnt : t.cols.length;
+  }
+  const footerH = t.cols.length > 0 ? 30 : 0;
+  return headerH + (vis > 0 ? vis * 28 + 10 : 0) + footerH + 8;
 }
 
 export function autoLayout(
   m: LineageModel,
   forceAll = false,
-  expandedNodes?: Set<string>
+  colModes?: Record<string, ColumnViewMode> | Set<string>
 ): void {
   if (!m.tables.length) return;
 
@@ -110,7 +122,13 @@ export function autoLayout(
       t.x = x;
       t.y = y;
       t._manual = false;
-      y += estimateNodeHeight(t, expandedNodes?.has(t.id) ?? false) + ROW_GAP;
+      const mode: ColumnViewMode =
+        colModes instanceof Set
+          ? colModes.has(t.id)
+            ? 'all'
+            : 'collapsed'
+          : (colModes?.[t.id] ?? 'collapsed');
+      y += estimateNodeHeight(t, mode) + ROW_GAP;
     });
   });
 }

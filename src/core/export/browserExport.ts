@@ -3,6 +3,7 @@ import {
   buildMermaidCode,
   computeHighlightState,
   encodeSharePayload,
+  serializeModelToRaw,
   slugifyFilename
 } from '../../core';
 import { useLineageStore } from '../../store/useLineageStore';
@@ -121,17 +122,28 @@ export function generateMermaidAction(): { code: string; tableCount: number; edg
 export async function shareDiagramAction(): Promise<void> {
   const st = useLineageStore.getState();
   try {
-    const encoded = await encodeSharePayload(st.sourceText);
+    const payload = st.sourceText.trim()
+      ? st.sourceText
+      : JSON.stringify(serializeModelToRaw(st.model), null, 2);
+    const encoded = await encodeSharePayload(payload);
     const nextHash = '#d=' + encoded;
-    window.history.replaceState(null, '', nextHash);
-    const copied = await copyTextSafe(window.location.href);
+    try {
+      window.history.replaceState(null, '', nextHash);
+    } catch {
+      // Ignore history restrictions on non-standard origins
+    }
+    const shareUrl = `${window.location.href.split('#')[0]}${nextHash}`;
+    const copied = await copyTextSafe(shareUrl);
+    if (!copied) {
+      st.setShareModalUrl(shareUrl);
+    }
     st.setStatus(
       copied
-        ? `Share URL copied (${window.location.href.length} chars)`
-        : `Share URL ready in address bar (${window.location.href.length} chars)`,
+        ? `Share URL copied (${shareUrl.length} chars)`
+        : `Share URL ready to copy (${shareUrl.length} chars)`,
       'ok'
     );
-    st.showToast(copied ? 'Share URL copied to clipboard' : 'Share URL ready in address bar', 'ok');
+    st.showToast(copied ? 'Share URL copied to clipboard' : 'Copy your share link below', 'ok');
   } catch (err) {
     st.showToast(`Share error: ${(err as Error).message}`, 'err');
   }

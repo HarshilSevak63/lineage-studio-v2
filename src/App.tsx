@@ -5,7 +5,7 @@ import { DetailsDrawer } from './components/drawer/DetailsDrawer';
 import { SourceWorkbench } from './components/editor/SourceWorkbench';
 import { CommandPalette } from './components/layout/CommandPalette';
 import { Topbar } from './components/layout/Topbar';
-import { AddTableModal, DiffModal, ImportModal, MermaidModal } from './components/modals/Modals';
+import { AddTableModal, DiffModal, ImportModal, MermaidModal, ShareModal } from './components/modals/Modals';
 import { ConnectModal } from './components/modals/ConnectModal';
 import { parseImportTextToRaw } from './core';
 import { useLineageStore } from './store/useLineageStore';
@@ -65,6 +65,7 @@ export default function App() {
         else if (diffOpen) setDiffOpen(false);
         else if (addTableOpen) setAddTableOpen(false);
         else if (mermaidOpen) setMermaidOpen(false);
+        else if (useLineageStore.getState().shareModalUrl) useLineageStore.getState().setShareModalUrl(null);
         else clearSelection();
       }
     };
@@ -188,6 +189,7 @@ export default function App() {
       <DiffModal open={diffOpen} onClose={() => setDiffOpen(false)} />
       <AddTableModal open={addTableOpen} onClose={() => setAddTableOpen(false)} />
       <MermaidModal open={mermaidOpen} onClose={() => setMermaidOpen(false)} />
+      <ShareModal />
 
       {draggingFile && (
         <div className="fixed inset-0 z-50 grid place-items-center bg-black/55 backdrop-blur-xs">

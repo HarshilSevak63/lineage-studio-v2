@@ -4,7 +4,12 @@ import { useLineageStore } from './useLineageStore';
 
 describe('useLineageStore & Zundo Undo/Redo', () => {
   beforeEach(() => {
-    useLineageStore.setState({ initialized: false });
+    useLineageStore.setState({
+      initialized: false,
+      progressiveEnabled: false,
+      hiddenNodes: new Set(),
+      nodeColModes: {}
+    });
     useLineageStore.getState().loadPreset('ecommerce');
     useLineageStore.temporal.getState().clear();
   });
@@ -98,27 +103,45 @@ describe('useLineageStore & Zundo Undo/Redo', () => {
     expect(useLineageStore.getState().revealedMaxTier).toBe(0);
   });
 
-  it('reflows lower tables when expanding tables with >10 columns without polluting undo history', () => {
-    const manyCols = Array.from({ length: 18 }, (_, i) => `col_${i + 1}`);
+  it('cycles 3-stage column modes (collapsed -> keys -> all), reflows layout, and toggles branch sides', () => {
+    const manyCols = [
+      { name: 'id', isPk: true },
+      { name: 'parent_id', isFk: true },
+      ...Array.from({ length: 14 }, (_, i) => `attr_${i + 1}`)
+    ];
     useLineageStore.getState().importReplace({
       tables: [
         { id: 't_top', name: 't_top', layer: 'source', columns: manyCols },
-        { id: 't_bottom', name: 't_bottom', layer: 'source', columns: ['id', 'val'] }
+        { id: 't_bottom', name: 't_bottom', layer: 'source', columns: ['id', 'val'] },
+        { id: 't_child', name: 't_child', layer: 'staging', columns: ['id'] }
       ],
-      edges: []
+      edges: [{ from: 't_top.id', to: 't_child.id' }]
     });
     useLineageStore.temporal.getState().clear();
 
-    const yBefore = useLineageStore.getState().model.byId.get('t_bottom')?.y ?? 0;
-    useLineageStore.getState().toggleNodeExpanded('t_top');
-    const yExpanded = useLineageStore.getState().model.byId.get('t_bottom')?.y ?? 0;
-    expect(useLineageStore.getState().expandedNodes.has('t_top')).toBe(true);
-    expect(yExpanded).toBeGreaterThan(yBefore + 180);
+    const yCollapsed = useLineageStore.getState().model.byId.get('t_bottom')?.y ?? 0;
+
+    // Stage 1 -> Stage 2: PK/FK keys only
+    useLineageStore.getState().advanceNodeColMode('t_top');
+    const yKeys = useLineageStore.getState().model.byId.get('t_bottom')?.y ?? 0;
+    expect(useLineageStore.getState().nodeColModes.t_top).toBe('keys');
+    expect(yKeys).toBeGreaterThan(yCollapsed);
+
+    // Stage 2 -> Stage 3: All 16 columns
+    useLineageStore.getState().advanceNodeColMode('t_top');
+    const yAll = useLineageStore.getState().model.byId.get('t_bottom')?.y ?? 0;
+    expect(useLineageStore.getState().nodeColModes.t_top).toBe('all');
+    expect(yAll).toBeGreaterThan(yKeys + 200);
     expect(useLineageStore.temporal.getState().pastStates).toHaveLength(0);
 
     useLineageStore.getState().collapseAllColumns();
-    const yCollapsed = useLineageStore.getState().model.byId.get('t_bottom')?.y ?? 0;
-    expect(useLineageStore.getState().expandedNodes.size).toBe(0);
-    expect(yCollapsed).toBe(yBefore);
+    expect(useLineageStore.getState().nodeColModes).toEqual({});
+    expect(useLineageStore.getState().model.byId.get('t_bottom')?.y).toBe(yCollapsed);
+
+    // Side branch collapse/expand
+    useLineageStore.getState().toggleBranchSide('t_top', 'down');
+    expect(useLineageStore.getState().hiddenNodes.has('t_child')).toBe(true);
+    useLineageStore.getState().toggleBranchSide('t_top', 'down');
+    expect(useLineageStore.getState().hiddenNodes.has('t_child')).toBe(false);
   });
 });

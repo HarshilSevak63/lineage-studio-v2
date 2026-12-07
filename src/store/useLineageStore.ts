@@ -4,7 +4,7 @@ import {
   autoLayout,
   computeModelDiff,
   decodeShareHash,
-  DEFAULT_VISIBLE_COLS,
+  getKeyColumns,
   getPresetSource,
   getTableEffectiveTier,
   inferDbtCrossLayerEdges,
@@ -15,6 +15,7 @@ import {
   pickLayersForTables,
   serializeModelToRaw,
   toHex6,
+  type ColumnViewMode,
   type DiffState,
   type LineageEdge,
   type LineageModel,
@@ -58,10 +59,11 @@ export interface LineageStoreState {
   pinnedTooltipNodeId: string | null;
 
   hiddenLayers: Set<string>;
+  hiddenNodes: Set<string>;
   maxHops: number;
   hideUnrelated: boolean;
   searchQuery: string;
-  expandedNodes: Set<string>;
+  nodeColModes: Record<string, ColumnViewMode>;
 
   editMode: boolean;
   lockedDrag: boolean;
@@ -70,6 +72,7 @@ export interface LineageStoreState {
   minimapCollapsed: boolean;
   legendOpen: boolean;
   commandPaletteOpen: boolean;
+  shareModalUrl: string | null;
   progressiveEnabled: boolean;
   revealedMaxTier: number;
 
@@ -100,9 +103,12 @@ export interface LineageStoreState {
   setHideUnrelated: (val: boolean) => void;
   setMaxHops: (hops: number) => void;
   setSearchQuery: (q: string) => void;
-  toggleNodeExpanded: (nodeId: string) => void;
+  advanceNodeColMode: (nodeId: string) => void;
+  collapseNodeCols: (nodeId: string) => void;
   expandAllColumns: () => void;
   collapseAllColumns: () => void;
+  toggleBranchSide: (nodeId: string, dir: 'up' | 'down') => void;
+  showAllNodes: () => void;
 
   selectNode: (nodeId: string | null) => void;
   selectCol: (nodeId: string, colName: string) => void;
@@ -119,6 +125,7 @@ export interface LineageStoreState {
   setMinimapCollapsed: (collapsed: boolean) => void;
   setLegendOpen: (open: boolean) => void;
   setCommandPaletteOpen: (open: boolean) => void;
+  setShareModalUrl: (url: string | null) => void;
   setProgressiveMode: (enabled: boolean) => void;
   revealNextTier: () => void;
   collapseToFirstTier: () => void;
@@ -268,10 +275,11 @@ export const useLineageStore = create<LineageStoreState>()(
         pinnedTooltipNodeId: null,
 
         hiddenLayers: new Set(),
+        hiddenNodes: new Set(),
         maxHops: Infinity,
         hideUnrelated: true,
         searchQuery: '',
-        expandedNodes: new Set(),
+        nodeColModes: {},
 
         editMode: false,
         lockedDrag: false,
@@ -280,6 +288,7 @@ export const useLineageStore = create<LineageStoreState>()(
         minimapCollapsed: false,
         legendOpen: false,
         commandPaletteOpen: false,
+        shareModalUrl: null,
         progressiveEnabled: false,
         revealedMaxTier: 0,
 
@@ -447,8 +456,9 @@ export const useLineageStore = create<LineageStoreState>()(
               hoveredEdge: null,
               pinnedTooltipNodeId: null,
               hiddenLayers: new Set(),
+              hiddenNodes: new Set(),
               maxHops: Infinity,
-              expandedNodes: new Set(),
+              nodeColModes: {},
               diffState: null,
               drawerOpen: false,
               revealedMaxTier: minTier,
@@ -472,7 +482,7 @@ export const useLineageStore = create<LineageStoreState>()(
           next.tables.forEach(t => {
             t._manual = false;
           });
-          autoLayout(next, true, get().expandedNodes);
+          autoLayout(next, true, get().nodeColModes);
           const nextText = JSON.stringify(serializeModelToRaw(next), null, 2);
           persistDraftToStorage(nextText, next, get().activePreset, get().editorOpen);
           set(state => ({
@@ -562,15 +572,43 @@ export const useLineageStore = create<LineageStoreState>()(
         setMaxHops: hops => set({ maxHops: hops }),
         setSearchQuery: q => set({ searchQuery: q, selectedNodeId: null, selectedCol: null }),
 
-        toggleNodeExpanded: nodeId => {
-          const nextExpanded = new Set(get().expandedNodes);
-          if (nextExpanded.has(nodeId)) nextExpanded.delete(nodeId);
-          else nextExpanded.add(nodeId);
-          const nextModel = cloneModelForMutation(get().model);
-          autoLayout(nextModel, false, nextExpanded);
+        advanceNodeColMode: nodeId => {
+          const curModel = get().model;
+          const tbl = curModel.byId.get(nodeId);
+          if (!tbl || !tbl.cols.length) return;
+          const curMode: ColumnViewMode = get().nodeColModes[nodeId] || 'collapsed';
+          const hasKeys = getKeyColumns(tbl.cols).length > 0;
+          let nextMode: ColumnViewMode;
+          if (curMode === 'collapsed') {
+            nextMode = hasKeys ? 'keys' : 'all';
+          } else if (curMode === 'keys') {
+            nextMode = 'all';
+          } else {
+            nextMode = 'collapsed';
+          }
+          const nextModes: Record<string, ColumnViewMode> = { ...get().nodeColModes };
+          if (nextMode === 'collapsed') delete nextModes[nodeId];
+          else nextModes[nodeId] = nextMode;
+
+          const nextModel = cloneModelForMutation(curModel);
+          autoLayout(nextModel, false, nextModes);
           useLineageStore.temporal.getState().pause();
           try {
-            set({ expandedNodes: nextExpanded, model: nextModel });
+            set({ nodeColModes: nextModes, model: nextModel });
+          } finally {
+            useLineageStore.temporal.getState().resume();
+          }
+        },
+
+        collapseNodeCols: nodeId => {
+          if (!get().nodeColModes[nodeId]) return;
+          const nextModes: Record<string, ColumnViewMode> = { ...get().nodeColModes };
+          delete nextModes[nodeId];
+          const nextModel = cloneModelForMutation(get().model);
+          autoLayout(nextModel, false, nextModes);
+          useLineageStore.temporal.getState().pause();
+          try {
+            set({ nodeColModes: nextModes, model: nextModel });
           } finally {
             useLineageStore.temporal.getState().resume();
           }
@@ -578,15 +616,16 @@ export const useLineageStore = create<LineageStoreState>()(
 
         expandAllColumns: () => {
           const cur = get().model;
-          const nextExpanded = new Set(
-            cur.tables.filter(t => t.cols.length > DEFAULT_VISIBLE_COLS).map(t => t.id)
-          );
+          const nextModes: Record<string, ColumnViewMode> = {};
+          cur.tables.forEach(t => {
+            if (t.cols.length > 0) nextModes[t.id] = 'all';
+          });
           const nextModel = cloneModelForMutation(cur);
-          autoLayout(nextModel, false, nextExpanded);
+          autoLayout(nextModel, false, nextModes);
           useLineageStore.temporal.getState().pause();
           try {
             set(state => ({
-              expandedNodes: nextExpanded,
+              nodeColModes: nextModes,
               model: nextModel,
               viewportFitNonce: state.viewportFitNonce + 1
             }));
@@ -596,13 +635,13 @@ export const useLineageStore = create<LineageStoreState>()(
         },
 
         collapseAllColumns: () => {
-          const nextExpanded = new Set<string>();
+          const nextModes: Record<string, ColumnViewMode> = {};
           const nextModel = cloneModelForMutation(get().model);
-          autoLayout(nextModel, false, nextExpanded);
+          autoLayout(nextModel, false, nextModes);
           useLineageStore.temporal.getState().pause();
           try {
             set(state => ({
-              expandedNodes: nextExpanded,
+              nodeColModes: nextModes,
               model: nextModel,
               viewportFitNonce: state.viewportFitNonce + 1
             }));
@@ -610,6 +649,74 @@ export const useLineageStore = create<LineageStoreState>()(
             useLineageStore.temporal.getState().resume();
           }
         },
+
+        toggleBranchSide: (nodeId, dir) => {
+          const st = get();
+          const cur = st.model;
+          const direct = Array.from(
+            new Set(
+              cur.edges
+                .filter(e =>
+                  dir === 'up'
+                    ? e.toNode === nodeId && e.fromNode !== nodeId
+                    : e.fromNode === nodeId && e.toNode !== nodeId
+                )
+                .map(e => (dir === 'up' ? e.fromNode : e.toNode))
+            )
+          );
+          if (!direct.length) return;
+
+          const isNodeCurrentlyHidden = (id: string) => {
+            if (st.hiddenNodes.has(id)) return true;
+            if (st.progressiveEnabled) {
+              const t = cur.byId.get(id);
+              if (t && getTableEffectiveTier(t) > st.revealedMaxTier) return true;
+            }
+            return false;
+          };
+
+          const anyHidden = direct.some(isNodeCurrentlyHidden);
+          const nextHidden = new Set(st.hiddenNodes);
+
+          if (anyHidden) {
+            direct.forEach(id => nextHidden.delete(id));
+            let nextRevealed = st.revealedMaxTier;
+            if (st.progressiveEnabled) {
+              direct.forEach(id => {
+                const t = cur.byId.get(id);
+                if (t) nextRevealed = Math.max(nextRevealed, getTableEffectiveTier(t));
+              });
+            }
+            set({ hiddenNodes: nextHidden, revealedMaxTier: nextRevealed });
+          } else {
+            const toHide = new Set(direct);
+            let changed = true;
+            while (changed) {
+              changed = false;
+              cur.tables.forEach(t => {
+                if (t.id === nodeId || toHide.has(t.id) || nextHidden.has(t.id)) return;
+                const linkedPeers = cur.edges
+                  .filter(e =>
+                    dir === 'down'
+                      ? e.toNode === t.id && e.fromNode !== t.id
+                      : e.fromNode === t.id && e.toNode !== t.id
+                  )
+                  .map(e => (dir === 'down' ? e.fromNode : e.toNode));
+                if (
+                  linkedPeers.length > 0 &&
+                  linkedPeers.every(pid => toHide.has(pid) || nextHidden.has(pid))
+                ) {
+                  toHide.add(t.id);
+                  changed = true;
+                }
+              });
+            }
+            toHide.forEach(id => nextHidden.add(id));
+            set({ hiddenNodes: nextHidden, selectedEdgeIdx: null });
+          }
+        },
+
+        showAllNodes: () => set({ hiddenNodes: new Set(), selectedEdgeIdx: null }),
 
         selectNode: nodeId => {
           if (!nodeId) {
@@ -685,6 +792,7 @@ export const useLineageStore = create<LineageStoreState>()(
         setMinimapCollapsed: collapsed => set({ minimapCollapsed: collapsed }),
         setLegendOpen: open => set({ legendOpen: open }),
         setCommandPaletteOpen: open => set({ commandPaletteOpen: open }),
+        setShareModalUrl: url => set({ shareModalUrl: url }),
         setProgressiveMode: enabled => {
           const tiers = get().model.tables.map(t => getTableEffectiveTier(t));
           const minTier = tiers.length ? Math.min(...tiers) : 0;
@@ -902,7 +1010,8 @@ export const useLineageStore = create<LineageStoreState>()(
             selectedNodeId: null,
             selectedCol: null,
             selectedEdgeIdx: null,
-            expandedNodes: new Set(),
+            hiddenNodes: new Set(),
+            nodeColModes: {},
             diffState: null,
             statusMessage: `Imported ${next.tables.length} tables · ${next.edges.length} edges`,
             statusKind: 'ok',
@@ -919,7 +1028,7 @@ export const useLineageStore = create<LineageStoreState>()(
         importMerge: raw => {
           const summary = mergeParsedIntoExisting(get().model, raw);
           const next = normalizeModel(summary.mergedRaw);
-          autoLayout(next, false, get().expandedNodes);
+          autoLayout(next, false, get().nodeColModes);
           const nextText = JSON.stringify(summary.mergedRaw, null, 2);
           clearShareHashIfAny();
           persistDraftToStorage(nextText, next, null, get().editorOpen);
@@ -930,7 +1039,8 @@ export const useLineageStore = create<LineageStoreState>()(
             selectedNodeId: null,
             selectedCol: null,
             selectedEdgeIdx: null,
-            expandedNodes: new Set(),
+            hiddenNodes: new Set(),
+            nodeColModes: {},
             diffState: null,
             statusMessage: `Merged import: +${summary.addedTables} tables, +${summary.addedEdges} edges (Total ${next.tables.length} · ${next.edges.length})`,
             statusKind: 'ok',

@@ -580,3 +580,69 @@ export function MermaidModal({ open, onClose }: MermaidModalProps) {
     </div>
   );
 }
+
+export function ShareModal() {
+  const shareModalUrl = useLineageStore(s => s.shareModalUrl);
+  const setShareModalUrl = useLineageStore(s => s.setShareModalUrl);
+  const [status, setStatus] = useState('');
+
+  if (!shareModalUrl) return null;
+
+  return (
+    <div
+      className="fixed inset-0 z-50 flex items-center justify-center bg-black/60 p-4 backdrop-blur-xs"
+      onClick={() => {
+        setStatus('');
+        setShareModalUrl(null);
+      }}
+    >
+      <div
+        role="dialog"
+        aria-modal="true"
+        className="flex w-full max-w-xl flex-col overflow-hidden rounded-2xl border border-[var(--border-strong)] bg-[var(--bg-surface)] shadow-2xl"
+        onClick={e => e.stopPropagation()}
+      >
+        <div className="flex items-start justify-between border-b border-[var(--border-hairline)] bg-[var(--bg-elevated)] px-5 py-3.5">
+          <div>
+            <h2 className="text-sm font-semibold">Share Diagram Link</h2>
+            <p className="mt-0.5 text-xs text-[var(--text-muted)]">
+              Copy this compressed URL ({shareModalUrl.length} chars) to share your diagram
+            </p>
+          </div>
+          <button
+            type="button"
+            onClick={() => {
+              setStatus('');
+              setShareModalUrl(null);
+            }}
+            className="rounded p-1 text-[var(--text-muted)]"
+          >
+            <X className="h-4 w-4" />
+          </button>
+        </div>
+        <div className="p-5">
+          <textarea
+            readOnly
+            value={shareModalUrl}
+            onFocus={e => e.currentTarget.select()}
+            className="h-28 w-full resize-none rounded-xl border border-[var(--border-hairline)] bg-[var(--bg-canvas)] p-3 font-[var(--font-mono)] text-xs outline-none"
+          />
+        </div>
+        <div className="flex items-center justify-between border-t border-[var(--border-hairline)] bg-[var(--bg-elevated)] px-5 py-3">
+          <span className="text-xs text-[var(--accent-text)]">{status}</span>
+          <button
+            type="button"
+            onClick={() =>
+              void copyTextSafe(shareModalUrl).then(ok =>
+                setStatus(ok ? 'Copied to clipboard' : 'Press Ctrl+C to copy')
+              )
+            }
+            className="inline-flex h-8 items-center gap-1.5 rounded-lg bg-[var(--accent)] px-3.5 text-xs font-semibold text-white"
+          >
+            <Copy className="h-3.5 w-3.5" /> Copy Link
+          </button>
+        </div>
+      </div>
+    </div>
+  );
+}

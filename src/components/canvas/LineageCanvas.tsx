@@ -25,7 +25,6 @@ import {
 } from 'lucide-react';
 import {
   computeHighlightState,
-  DEFAULT_VISIBLE_COLS,
   getTableEffectiveTier,
   type HighlightState
 } from '../../core';
@@ -61,6 +60,7 @@ function LineageCanvasInner({ onOpenAddTable }: LineageCanvasInnerProps) {
   const selectedEdgeIdx = useLineageStore(s => s.selectedEdgeIdx);
   const hoveredEdge = useLineageStore(s => s.hoveredEdge);
   const hiddenLayers = useLineageStore(s => s.hiddenLayers);
+  const hiddenNodes = useLineageStore(s => s.hiddenNodes);
   const maxHops = useLineageStore(s => s.maxHops);
   const hideUnrelated = useLineageStore(s => s.hideUnrelated);
   const searchQuery = useLineageStore(s => s.searchQuery);
@@ -70,7 +70,7 @@ function LineageCanvasInner({ onOpenAddTable }: LineageCanvasInnerProps) {
   const viewportFitNonce = useLineageStore(s => s.viewportFitNonce);
   const progressiveEnabled = useLineageStore(s => s.progressiveEnabled);
   const revealedMaxTier = useLineageStore(s => s.revealedMaxTier);
-  const expandedNodes = useLineageStore(s => s.expandedNodes);
+  const nodeColModes = useLineageStore(s => s.nodeColModes);
 
   const selectNode = useLineageStore(s => s.selectNode);
   const clearSelection = useLineageStore(s => s.clearSelection);
@@ -81,6 +81,7 @@ function LineageCanvasInner({ onOpenAddTable }: LineageCanvasInnerProps) {
   const setLegendOpen = useLineageStore(s => s.setLegendOpen);
   const toggleLayerHidden = useLineageStore(s => s.toggleLayerHidden);
   const showAllLayers = useLineageStore(s => s.showAllLayers);
+  const showAllNodes = useLineageStore(s => s.showAllNodes);
   const setMaxHops = useLineageStore(s => s.setMaxHops);
   const setEditMode = useLineageStore(s => s.setEditMode);
   const exitDiffMode = useLineageStore(s => s.exitDiffMode);
@@ -157,10 +158,39 @@ function LineageCanvasInner({ onOpenAddTable }: LineageCanvasInnerProps) {
     };
   }, [model, revealedMaxTier]);
 
+  const neighborsByNode = useMemo(() => {
+    const up = new Map<string, string[]>();
+    const down = new Map<string, string[]>();
+    model.edges.forEach(ed => {
+      if (ed.fromNode === ed.toNode) return;
+      const dList = down.get(ed.fromNode) || [];
+      if (!dList.includes(ed.toNode)) {
+        dList.push(ed.toNode);
+        down.set(ed.fromNode, dList);
+      }
+      const uList = up.get(ed.toNode) || [];
+      if (!uList.includes(ed.fromNode)) {
+        uList.push(ed.fromNode);
+        up.set(ed.toNode, uList);
+      }
+    });
+    return { up, down };
+  }, [model.edges]);
+
   const computedNodes: TableFlowNode[] = useMemo(() => {
+    const isNodeHiddenByView = (id: string) => {
+      if (hiddenNodes.has(id)) return true;
+      const tbl = model.byId.get(id);
+      if (!tbl) return true;
+      if (hiddenLayers.has(tbl.layer)) return true;
+      if (progressiveEnabled && getTableEffectiveTier(tbl) > revealedMaxTier) return true;
+      return false;
+    };
+
     return model.tables
       .filter(
         t =>
+          !hiddenNodes.has(t.id) &&
           !hiddenLayers.has(t.layer) &&
           (!progressiveEnabled || getTableEffectiveTier(t) <= revealedMaxTier) &&
           !(hideUnrelated && highlightState.mode !== 'all' && !highlightState.nodes.has(t.id))
@@ -200,6 +230,9 @@ function LineageCanvasInner({ onOpenAddTable }: LineageCanvasInnerProps) {
         else if (diffState?.removedNodes.has(t.id)) diffStatus = 'removed';
         else if (diffState?.changedNodes.has(t.id)) diffStatus = 'changed';
 
+        const upIds = neighborsByNode.up.get(t.id) || [];
+        const downIds = neighborsByNode.down.get(t.id) || [];
+
         return {
           id: t.id,
           type: 'tableNode',
@@ -221,13 +254,18 @@ function LineageCanvasInner({ onOpenAddTable }: LineageCanvasInnerProps) {
             degOut: degOutObj,
             diffStatus,
             addedCols,
-            removedCols
+            removedCols,
+            hasUp: upIds.length > 0,
+            upCollapsed: upIds.some(isNodeHiddenByView),
+            hasDown: downIds.length > 0,
+            downCollapsed: downIds.some(isNodeHiddenByView)
           }
         };
       });
   }, [
     model,
     hiddenLayers,
+    hiddenNodes,
     hideUnrelated,
     highlightState,
     degCounts,
@@ -236,7 +274,8 @@ function LineageCanvasInner({ onOpenAddTable }: LineageCanvasInnerProps) {
     selectedNodeId,
     selectedCol,
     progressiveEnabled,
-    revealedMaxTier
+    revealedMaxTier,
+    neighborsByNode
   ]);
 
   const [rfNodes, setRfNodes] = useState<TableFlowNode[]>(computedNodes);
@@ -324,12 +363,12 @@ function LineageCanvasInner({ onOpenAddTable }: LineageCanvasInnerProps) {
     return m;
   }, [model.tables]);
 
-  const longTables = useMemo(
-    () => model.tables.filter(t => t.cols.length > DEFAULT_VISIBLE_COLS),
+  const tablesWithCols = useMemo(
+    () => model.tables.filter(t => t.cols.length > 0),
     [model.tables]
   );
-  const allLongExpanded =
-    longTables.length > 0 && longTables.every(t => expandedNodes.has(t.id));
+  const allColsExpanded =
+    tablesWithCols.length > 0 && tablesWithCols.every(t => nodeColModes[t.id] === 'all');
 
   const activeEdgeHover = hoveredEdge !== null ? model.edges[hoveredEdge.idx] : null;
   const isoActive =
@@ -337,7 +376,8 @@ function LineageCanvasInner({ onOpenAddTable }: LineageCanvasInnerProps) {
     selectedCol !== null ||
     selectedNodeId !== null ||
     searchQuery.trim().length > 0 ||
-    hiddenLayers.size > 0;
+    hiddenLayers.size > 0 ||
+    hiddenNodes.size > 0;
 
   return (
     <div ref={wrapRef} className="relative h-full w-full overflow-hidden bg-[var(--bg-canvas)]">
@@ -425,7 +465,9 @@ function LineageCanvasInner({ onOpenAddTable }: LineageCanvasInnerProps) {
                         ? model.byId.get(selectedNodeId)?.name || selectedNodeId
                         : searchQuery.trim()
                           ? `Search: "${searchQuery.trim()}"`
-                          : `Layers filtered (${Object.keys(model.layers).length - hiddenLayers.size}/${Object.keys(model.layers).length})`}
+                          : hiddenNodes.size > 0
+                            ? `${hiddenNodes.size} table${hiddenNodes.size > 1 ? 's' : ''} collapsed`
+                            : `Layers filtered (${Object.keys(model.layers).length - hiddenLayers.size}/${Object.keys(model.layers).length})`}
                 </span>
               </div>
 
@@ -465,6 +507,7 @@ function LineageCanvasInner({ onOpenAddTable }: LineageCanvasInnerProps) {
                   type="button"
                   onClick={() => {
                     showAllLayers();
+                    showAllNodes();
                     clearSelection();
                   }}
                   className="inline-flex h-6 items-center gap-1 rounded-md border border-[var(--border-hairline)] bg-[var(--bg-surface)] px-2 text-[11px] hover:border-[var(--border-strong)]"
@@ -596,24 +639,24 @@ function LineageCanvasInner({ onOpenAddTable }: LineageCanvasInnerProps) {
           </button>
         </div>
 
-        {longTables.length > 0 && (
+        {tablesWithCols.length > 0 && (
           <button
             type="button"
             id="btn-toggle-all-cols"
-            onClick={() => (allLongExpanded ? collapseAllColumns() : expandAllColumns())}
+            onClick={() => (allColsExpanded ? collapseAllColumns() : expandAllColumns())}
             className={`inline-flex h-8 items-center gap-1.5 rounded-xl border px-3 text-xs font-medium shadow-xl backdrop-blur-md transition ${
-              allLongExpanded
+              allColsExpanded
                 ? 'border-[var(--accent)] bg-[var(--accent-soft)] text-[var(--accent-text)]'
                 : 'border-[var(--border-hairline)] bg-[var(--bg-hud)] text-[var(--text-primary)] hover:border-[var(--border-strong)]'
             }`}
             title={
-              allLongExpanded
-                ? 'Collapse tables back to first 10 columns'
-                : 'Expand all columns across tables with >10 columns'
+              allColsExpanded
+                ? 'Collapse all table columns'
+                : 'Show all columns across all tables'
             }
           >
             <ChevronsUpDown className="h-3.5 w-3.5" />
-            <span>{allLongExpanded ? 'Collapse Cols' : 'All Cols'}</span>
+            <span>{allColsExpanded ? 'Collapse Cols' : 'All Cols'}</span>
           </button>
         )}
       </div>

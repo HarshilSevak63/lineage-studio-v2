@@ -1,4 +1,5 @@
 export type ThemeMode = 'dark' | 'light';
+export type ColumnViewMode = 'collapsed' | 'keys' | 'all';
 
 export type PlatformId =
   | 'ssms'
