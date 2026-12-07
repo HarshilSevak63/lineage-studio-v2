@@ -11,6 +11,7 @@ import {
 } from '@xyflow/react';
 import {
   ChevronRight,
+  ChevronsUpDown,
   EyeOff,
   Layers,
   Lock,
@@ -22,7 +23,12 @@ import {
   Unlock,
   X
 } from 'lucide-react';
-import { computeHighlightState, getTableEffectiveTier, type HighlightState } from '../../core';
+import {
+  computeHighlightState,
+  DEFAULT_VISIBLE_COLS,
+  getTableEffectiveTier,
+  type HighlightState
+} from '../../core';
 import { useLineageStore } from '../../store/useLineageStore';
 import { DetailedMinimap } from './DetailedMinimap';
 import { LineageEdgePath, type LineageFlowEdge } from './LineageEdge';
@@ -64,6 +70,7 @@ function LineageCanvasInner({ onOpenAddTable }: LineageCanvasInnerProps) {
   const viewportFitNonce = useLineageStore(s => s.viewportFitNonce);
   const progressiveEnabled = useLineageStore(s => s.progressiveEnabled);
   const revealedMaxTier = useLineageStore(s => s.revealedMaxTier);
+  const expandedNodes = useLineageStore(s => s.expandedNodes);
 
   const selectNode = useLineageStore(s => s.selectNode);
   const clearSelection = useLineageStore(s => s.clearSelection);
@@ -80,6 +87,8 @@ function LineageCanvasInner({ onOpenAddTable }: LineageCanvasInnerProps) {
   const setProgressiveMode = useLineageStore(s => s.setProgressiveMode);
   const revealNextTier = useLineageStore(s => s.revealNextTier);
   const collapseToFirstTier = useLineageStore(s => s.collapseToFirstTier);
+  const expandAllColumns = useLineageStore(s => s.expandAllColumns);
+  const collapseAllColumns = useLineageStore(s => s.collapseAllColumns);
 
   const { zoomIn, zoomOut, fitView } = useReactFlow();
 
@@ -314,6 +323,13 @@ function LineageCanvasInner({ onOpenAddTable }: LineageCanvasInnerProps) {
     model.tables.forEach(t => m.set(t.layer, (m.get(t.layer) || 0) + 1));
     return m;
   }, [model.tables]);
+
+  const longTables = useMemo(
+    () => model.tables.filter(t => t.cols.length > DEFAULT_VISIBLE_COLS),
+    [model.tables]
+  );
+  const allLongExpanded =
+    longTables.length > 0 && longTables.every(t => expandedNodes.has(t.id));
 
   const activeEdgeHover = hoveredEdge !== null ? model.edges[hoveredEdge.idx] : null;
   const isoActive =
@@ -579,6 +595,27 @@ function LineageCanvasInner({ onOpenAddTable }: LineageCanvasInnerProps) {
             </span>
           </button>
         </div>
+
+        {longTables.length > 0 && (
+          <button
+            type="button"
+            id="btn-toggle-all-cols"
+            onClick={() => (allLongExpanded ? collapseAllColumns() : expandAllColumns())}
+            className={`inline-flex h-8 items-center gap-1.5 rounded-xl border px-3 text-xs font-medium shadow-xl backdrop-blur-md transition ${
+              allLongExpanded
+                ? 'border-[var(--accent)] bg-[var(--accent-soft)] text-[var(--accent-text)]'
+                : 'border-[var(--border-hairline)] bg-[var(--bg-hud)] text-[var(--text-primary)] hover:border-[var(--border-strong)]'
+            }`}
+            title={
+              allLongExpanded
+                ? 'Collapse tables back to first 10 columns'
+                : 'Expand all columns across tables with >10 columns'
+            }
+          >
+            <ChevronsUpDown className="h-3.5 w-3.5" />
+            <span>{allLongExpanded ? 'Collapse Cols' : 'All Cols'}</span>
+          </button>
+        )}
       </div>
 
       {/* Edit Mode Floating Pill */}

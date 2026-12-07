@@ -4,6 +4,7 @@ import {
   autoLayout,
   computeModelDiff,
   decodeShareHash,
+  DEFAULT_VISIBLE_COLS,
   getPresetSource,
   getTableEffectiveTier,
   inferDbtCrossLayerEdges,
@@ -100,6 +101,8 @@ export interface LineageStoreState {
   setMaxHops: (hops: number) => void;
   setSearchQuery: (q: string) => void;
   toggleNodeExpanded: (nodeId: string) => void;
+  expandAllColumns: () => void;
+  collapseAllColumns: () => void;
 
   selectNode: (nodeId: string | null) => void;
   selectCol: (nodeId: string, colName: string) => void;
@@ -469,7 +472,7 @@ export const useLineageStore = create<LineageStoreState>()(
           next.tables.forEach(t => {
             t._manual = false;
           });
-          autoLayout(next, true);
+          autoLayout(next, true, get().expandedNodes);
           const nextText = JSON.stringify(serializeModelToRaw(next), null, 2);
           persistDraftToStorage(nextText, next, get().activePreset, get().editorOpen);
           set(state => ({
@@ -560,10 +563,52 @@ export const useLineageStore = create<LineageStoreState>()(
         setSearchQuery: q => set({ searchQuery: q, selectedNodeId: null, selectedCol: null }),
 
         toggleNodeExpanded: nodeId => {
-          const next = new Set(get().expandedNodes);
-          if (next.has(nodeId)) next.delete(nodeId);
-          else next.add(nodeId);
-          set({ expandedNodes: next });
+          const nextExpanded = new Set(get().expandedNodes);
+          if (nextExpanded.has(nodeId)) nextExpanded.delete(nodeId);
+          else nextExpanded.add(nodeId);
+          const nextModel = cloneModelForMutation(get().model);
+          autoLayout(nextModel, false, nextExpanded);
+          useLineageStore.temporal.getState().pause();
+          try {
+            set({ expandedNodes: nextExpanded, model: nextModel });
+          } finally {
+            useLineageStore.temporal.getState().resume();
+          }
+        },
+
+        expandAllColumns: () => {
+          const cur = get().model;
+          const nextExpanded = new Set(
+            cur.tables.filter(t => t.cols.length > DEFAULT_VISIBLE_COLS).map(t => t.id)
+          );
+          const nextModel = cloneModelForMutation(cur);
+          autoLayout(nextModel, false, nextExpanded);
+          useLineageStore.temporal.getState().pause();
+          try {
+            set(state => ({
+              expandedNodes: nextExpanded,
+              model: nextModel,
+              viewportFitNonce: state.viewportFitNonce + 1
+            }));
+          } finally {
+            useLineageStore.temporal.getState().resume();
+          }
+        },
+
+        collapseAllColumns: () => {
+          const nextExpanded = new Set<string>();
+          const nextModel = cloneModelForMutation(get().model);
+          autoLayout(nextModel, false, nextExpanded);
+          useLineageStore.temporal.getState().pause();
+          try {
+            set(state => ({
+              expandedNodes: nextExpanded,
+              model: nextModel,
+              viewportFitNonce: state.viewportFitNonce + 1
+            }));
+          } finally {
+            useLineageStore.temporal.getState().resume();
+          }
         },
 
         selectNode: nodeId => {
@@ -857,6 +902,7 @@ export const useLineageStore = create<LineageStoreState>()(
             selectedNodeId: null,
             selectedCol: null,
             selectedEdgeIdx: null,
+            expandedNodes: new Set(),
             diffState: null,
             statusMessage: `Imported ${next.tables.length} tables · ${next.edges.length} edges`,
             statusKind: 'ok',
@@ -873,7 +919,7 @@ export const useLineageStore = create<LineageStoreState>()(
         importMerge: raw => {
           const summary = mergeParsedIntoExisting(get().model, raw);
           const next = normalizeModel(summary.mergedRaw);
-          autoLayout(next, false);
+          autoLayout(next, false, get().expandedNodes);
           const nextText = JSON.stringify(summary.mergedRaw, null, 2);
           clearShareHashIfAny();
           persistDraftToStorage(nextText, next, null, get().editorOpen);
@@ -884,6 +930,7 @@ export const useLineageStore = create<LineageStoreState>()(
             selectedNodeId: null,
             selectedCol: null,
             selectedEdgeIdx: null,
+            expandedNodes: new Set(),
             diffState: null,
             statusMessage: `Merged import: +${summary.addedTables} tables, +${summary.addedEdges} edges (Total ${next.tables.length} · ${next.edges.length})`,
             statusKind: 'ok',

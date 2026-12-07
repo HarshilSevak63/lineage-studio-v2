@@ -1,5 +1,5 @@
-import { memo, useState, type CSSProperties } from 'react';
-import { Handle, Position, type Node, type NodeProps } from '@xyflow/react';
+import { memo, useEffect, useMemo, useState, type CSSProperties } from 'react';
+import { Handle, Position, useUpdateNodeInternals, type Node, type NodeProps } from '@xyflow/react';
 import { Info, Plus, Trash2, X } from 'lucide-react';
 import {
   DEFAULT_VISIBLE_COLS,
@@ -33,8 +33,10 @@ export const TableNodeCard = memo(function TableNodeCard({ data }: NodeProps<Tab
 
   const editMode = useLineageStore(s => s.editMode);
   const lockedDrag = useLineageStore(s => s.lockedDrag);
+  const searchQuery = useLineageStore(s => s.searchQuery);
   const expanded = useLineageStore(s => s.expandedNodes.has(table.id));
   const pinned = useLineageStore(s => s.pinnedTooltipNodeId === table.id);
+  const updateNodeInternals = useUpdateNodeInternals();
 
   const selectNode = useLineageStore(s => s.selectNode);
   const selectCol = useLineageStore(s => s.selectCol);
@@ -55,10 +57,74 @@ export const TableNodeCard = memo(function TableNodeCard({ data }: NodeProps<Tab
   const addedColSet = new Set(addedCols);
   const removedColSet = new Set(removedCols);
 
-  const visibleCols =
-    expanded || table.cols.length <= DEFAULT_VISIBLE_COLS
-      ? table.cols
-      : table.cols.slice(0, DEFAULT_VISIBLE_COLS);
+  const { visibleCols, hiddenCols, extraRevealedSet } = useMemo(() => {
+    if (expanded || table.cols.length <= DEFAULT_VISIBLE_COLS) {
+      return {
+        visibleCols: table.cols,
+        hiddenCols: [] as typeof table.cols,
+        extraRevealedSet: new Set<string>()
+      };
+    }
+    const q = searchQuery.trim().toLowerCase();
+    const base = table.cols.slice(0, DEFAULT_VISIBLE_COLS);
+    const extra: typeof table.cols = [];
+    const hidden: typeof table.cols = [];
+    const extraNames = new Set<string>();
+
+    for (let i = DEFAULT_VISIBLE_COLS; i < table.cols.length; i++) {
+      const col = table.cols[i];
+      const isMatched =
+        selectedColName === col.name ||
+        upSet.has(col.name) ||
+        downSet.has(col.name) ||
+        activeSet.has(col.name) ||
+        addedColSet.has(col.name) ||
+        removedColSet.has(col.name) ||
+        Boolean(
+          q &&
+            (col.name.toLowerCase().includes(q) ||
+              (col.note || '').toLowerCase().includes(q))
+        );
+      if (isMatched) {
+        extra.push(col);
+        extraNames.add(col.name);
+      } else {
+        hidden.push(col);
+      }
+    }
+    return {
+      visibleCols: [...base, ...extra],
+      hiddenCols: hidden,
+      extraRevealedSet: extraNames
+    };
+  }, [
+    expanded,
+    table.cols,
+    searchQuery,
+    selectedColName,
+    upCols,
+    downCols,
+    activeCols,
+    addedCols,
+    removedCols
+  ]);
+
+  const visibleColsKey = visibleCols.map(c => c.name).join('|');
+  useEffect(() => {
+    const raf = requestAnimationFrame(() => {
+      updateNodeInternals(table.id);
+    });
+    return () => cancelAnimationFrame(raf);
+  }, [
+    table.id,
+    expanded,
+    visibleColsKey,
+    editMode,
+    table.platform,
+    table.materialization,
+    table.tags.length,
+    updateNodeInternals
+  ]);
 
   const isFocus = focusState === 'focus';
   const isRelated = focusState === 'related';
@@ -311,10 +377,13 @@ export const TableNodeCard = memo(function TableNodeCard({ data }: NodeProps<Tab
           const degLabel =
             ins + outs ? `${ins ? `←${ins}` : ''}${ins && outs ? ' ' : ''}${outs ? `${outs}→` : ''}` : '';
 
+          const isExtraRevealed = extraRevealedSet.has(col.name);
           return (
             <div
               key={col.name}
-              className={`nodrag group relative flex items-center justify-between gap-1.5 rounded-md border px-2 py-1 text-[11px] transition ${rowTone} cursor-pointer`}
+              className={`nodrag group relative flex items-center justify-between gap-1.5 rounded-md border px-2 py-1 text-[11px] transition ${rowTone} ${
+                isExtraRevealed ? 'border-dashed' : ''
+              } cursor-pointer`}
               onClick={e => {
                 e.stopPropagation();
                 selectCol(table.id, col.name);
@@ -391,16 +460,38 @@ export const TableNodeCard = memo(function TableNodeCard({ data }: NodeProps<Tab
         })}
 
         {table.cols.length > DEFAULT_VISIBLE_COLS && (
-          <button
-            type="button"
-            onClick={e => {
-              e.stopPropagation();
-              toggleNodeExpanded(table.id);
-            }}
-            className="nodrag mt-0.5 rounded py-0.5 text-center text-[10.5px] font-medium text-[var(--accent-text)] hover:bg-[var(--bg-elevated)]"
-          >
-            {expanded ? 'Show fewer columns' : `+${table.cols.length - DEFAULT_VISIBLE_COLS} more columns`}
-          </button>
+          <div className="relative mt-0.5">
+            {hiddenCols.map(col => (
+              <span key={`hidden-handle:${col.name}`} className="pointer-events-none">
+                <Handle
+                  type="target"
+                  position={Position.Left}
+                  id={`col:${col.name}`}
+                  style={{ top: '50%' }}
+                  className="!h-1.5 !w-1.5 !-left-[3px] !border-0 !bg-transparent !opacity-0"
+                />
+                <Handle
+                  type="source"
+                  position={Position.Right}
+                  id={`col:${col.name}`}
+                  style={{ top: '50%' }}
+                  className="!h-1.5 !w-1.5 !-right-[3px] !border-0 !bg-transparent !opacity-0"
+                />
+              </span>
+            ))}
+            <button
+              type="button"
+              onClick={e => {
+                e.stopPropagation();
+                toggleNodeExpanded(table.id);
+              }}
+              className="nodrag w-full rounded py-0.5 text-center text-[10.5px] font-medium text-[var(--accent-text)] hover:bg-[var(--bg-elevated)]"
+            >
+              {expanded
+                ? 'Show fewer columns'
+                : `+${hiddenCols.length} more column${hiddenCols.length === 1 ? '' : 's'}`}
+            </button>
+          </div>
         )}
 
         {editMode && (
