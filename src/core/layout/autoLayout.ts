@@ -1,12 +1,22 @@
 import { COL_GAP, DEFAULT_VISIBLE_COLS, getLayerTier, ROW_GAP } from '../layers';
 import type { LineageModel, TableNode } from '../types';
 
-export function estimateNodeHeight(t: Pick<TableNode, 'cols'>): number {
-  const vis = Math.min(t.cols.length, DEFAULT_VISIBLE_COLS);
-  return 68 + vis * 26 + 12;
+export function estimateNodeHeight(
+  t: Pick<TableNode, 'cols'> & Partial<Pick<TableNode, 'tags' | 'materialization'>>,
+  expanded = false
+): number {
+  const hasExtras = Boolean((t.tags && t.tags.length > 0) || t.materialization);
+  const headerH = hasExtras ? 84 : 64;
+  const vis = expanded ? t.cols.length : Math.min(t.cols.length, DEFAULT_VISIBLE_COLS);
+  const expandFooterH = t.cols.length > DEFAULT_VISIBLE_COLS ? 26 : 0;
+  return headerH + vis * 28 + expandFooterH + 14;
 }
 
-export function autoLayout(m: LineageModel, forceAll = false): void {
+export function autoLayout(
+  m: LineageModel,
+  forceAll = false,
+  expandedNodes?: Set<string>
+): void {
   if (!m.tables.length) return;
 
   const preds = new Map<string, Set<string>>(m.tables.map(t => [t.id, new Set()]));
@@ -100,7 +110,7 @@ export function autoLayout(m: LineageModel, forceAll = false): void {
       t.x = x;
       t.y = y;
       t._manual = false;
-      y += estimateNodeHeight(t) + ROW_GAP;
+      y += estimateNodeHeight(t, expandedNodes?.has(t.id) ?? false) + ROW_GAP;
     });
   });
 }

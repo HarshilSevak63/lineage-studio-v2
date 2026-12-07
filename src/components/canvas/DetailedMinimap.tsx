@@ -19,6 +19,7 @@ export function DetailedMinimap({ highlightState, containerSize }: DetailedMinim
   const hiddenLayers = useLineageStore(s => s.hiddenLayers);
   const hideUnrelated = useLineageStore(s => s.hideUnrelated);
   const collapsed = useLineageStore(s => s.minimapCollapsed);
+  const expandedNodes = useLineageStore(s => s.expandedNodes);
   const setCollapsed = useLineageStore(s => s.setMinimapCollapsed);
 
   const viewport = useViewport();
@@ -71,7 +72,7 @@ export function DetailedMinimap({ highlightState, containerSize }: DetailedMinim
     visibleTables.forEach(t => {
       const x = t.x ?? 0;
       const y = t.y ?? 0;
-      const h = estimateNodeHeight(t);
+      const h = estimateNodeHeight(t, expandedNodes.has(t.id));
       boxes.set(t.id, { x, y, w: NODE_W, h, t });
       minX = Math.min(minX, x);
       minY = Math.min(minY, y);
@@ -152,7 +153,7 @@ export function DetailedMinimap({ highlightState, containerSize }: DetailedMinim
       }
 
       if (rh - hdrH >= 8 && t.cols.length) {
-        const visCols = t.cols.slice(0, DEFAULT_VISIBLE_COLS);
+        const visCols = expandedNodes.has(t.id) ? t.cols : t.cols.slice(0, DEFAULT_VISIBLE_COLS);
         const bodyH = rh - hdrH - 2;
         const stepY = bodyH / Math.max(1, visCols.length);
         const colFs = Math.max(3.6, Math.min(5.8, stepY * 0.65));
@@ -188,7 +189,7 @@ export function DetailedMinimap({ highlightState, containerSize }: DetailedMinim
       ctx.lineWidth = 1.4;
       ctx.strokeRect(mx, my, mw, mh);
     }
-  }, [model, theme, hiddenLayers, hideUnrelated, highlightState, viewport, containerSize, collapsed]);
+  }, [model, theme, hiddenLayers, hideUnrelated, highlightState, viewport, containerSize, collapsed, expandedNodes]);
 
   const panToClientPoint = (clientX: number, clientY: number) => {
     const canvas = canvasRef.current;

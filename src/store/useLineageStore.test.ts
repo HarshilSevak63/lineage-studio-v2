@@ -97,4 +97,28 @@ describe('useLineageStore & Zundo Undo/Redo', () => {
     useLineageStore.getState().collapseToFirstTier();
     expect(useLineageStore.getState().revealedMaxTier).toBe(0);
   });
+
+  it('reflows lower tables when expanding tables with >10 columns without polluting undo history', () => {
+    const manyCols = Array.from({ length: 18 }, (_, i) => `col_${i + 1}`);
+    useLineageStore.getState().importReplace({
+      tables: [
+        { id: 't_top', name: 't_top', layer: 'source', columns: manyCols },
+        { id: 't_bottom', name: 't_bottom', layer: 'source', columns: ['id', 'val'] }
+      ],
+      edges: []
+    });
+    useLineageStore.temporal.getState().clear();
+
+    const yBefore = useLineageStore.getState().model.byId.get('t_bottom')?.y ?? 0;
+    useLineageStore.getState().toggleNodeExpanded('t_top');
+    const yExpanded = useLineageStore.getState().model.byId.get('t_bottom')?.y ?? 0;
+    expect(useLineageStore.getState().expandedNodes.has('t_top')).toBe(true);
+    expect(yExpanded).toBeGreaterThan(yBefore + 180);
+    expect(useLineageStore.temporal.getState().pastStates).toHaveLength(0);
+
+    useLineageStore.getState().collapseAllColumns();
+    const yCollapsed = useLineageStore.getState().model.byId.get('t_bottom')?.y ?? 0;
+    expect(useLineageStore.getState().expandedNodes.size).toBe(0);
+    expect(yCollapsed).toBe(yBefore);
+  });
 });
