@@ -237,4 +237,23 @@ describe('Azure Data Factory (ADF) Parser & Cross-Platform End-to-End Merge', ()
     ).toBe(true);
     expect(STATIC_EXTRACTOR_QUERIES.postgres.sql).toContain('information_schema.tables');
   });
+
+  it('parses headerless SSMS CSV exports (when column headers are omitted)', () => {
+    const headerlessSsmsCsv = [
+      'ssms,cdc,captured_columns,BASE TABLE,object_id,int,NO,PK,',
+      'ssms,cdc,captured_columns,BASE TABLE,column_name,nvarchar(128),NO,,',
+      'ssms,cdc,captured_columns,BASE TABLE,is_computed,bit,YES,,'
+    ].join('\n');
+
+    expect(looksLikeCatalogCsv(headerlessSsmsCsv)).toBe(true);
+    const model = normalizeModel(parseImportTextToRaw(headerlessSsmsCsv));
+    const tbl = model.byId.get('cdc.captured_columns');
+    expect(tbl?.platform).toBe('ssms');
+    expect(tbl?.cols).toHaveLength(3);
+    expect(tbl?.cols.find(c => c.name === 'object_id')).toMatchObject({
+      dataType: 'int',
+      isPk: true,
+      nullable: false
+    });
+  });
 });
