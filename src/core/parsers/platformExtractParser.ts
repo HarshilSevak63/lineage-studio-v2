@@ -246,7 +246,7 @@ export function parseCatalogRowsToLineage(
 }
 
 export const STATIC_EXTRACTOR_QUERIES: Record<
-  'ssms' | 'snowflake' | 'databricks',
+  'ssms' | 'snowflake' | 'postgres' | 'databricks',
   { title: string; subtitle: string; sql: string }
 > = {
   ssms: {
@@ -306,6 +306,46 @@ LEFT JOIN SNOWFLAKE.ACCOUNT_USAGE.TAG_REFERENCES tr
 WHERE t.TABLE_SCHEMA != 'INFORMATION_SCHEMA'
 GROUP BY 1,2,3,4,5,6,7,9
 ORDER BY 2,3;`
+  },
+  postgres: {
+    title: 'PostgreSQL Catalog + Foreign Keys Query',
+    subtitle: 'Run in psql or pgAdmin and export Results as CSV (or JSON), then paste/upload below',
+    sql: `SELECT
+  'postgres' AS platform,
+  t.table_schema AS schema_name,
+  t.table_name AS table_name,
+  t.table_type AS table_type,
+  c.column_name AS column_name,
+  c.data_type || CASE
+    WHEN c.character_maximum_length IS NOT NULL THEN '(' || c.character_maximum_length || ')'
+    WHEN c.numeric_precision IS NOT NULL AND c.data_type IN ('numeric','decimal') THEN '(' || c.numeric_precision || ',' || COALESCE(c.numeric_scale, 0) || ')'
+    ELSE '' END AS data_type,
+  c.is_nullable AS is_nullable,
+  CASE WHEN pk.column_name IS NOT NULL THEN 'PK'
+       WHEN fk.column_name IS NOT NULL THEN 'FK' ELSE '' END AS key_type,
+  COALESCE(fk.ref_schema || '.' || fk.ref_table || '.' || fk.ref_col, '') AS upstream_ref
+FROM information_schema.tables t
+JOIN information_schema.columns c
+  ON t.table_schema = c.table_schema AND t.table_name = c.table_name
+LEFT JOIN (
+  SELECT kcu.table_schema, kcu.table_name, kcu.column_name
+  FROM information_schema.table_constraints tc
+  JOIN information_schema.key_column_usage kcu
+    ON tc.constraint_name = kcu.constraint_name AND tc.table_schema = kcu.table_schema
+  WHERE tc.constraint_type = 'PRIMARY KEY'
+) pk ON pk.table_schema = c.table_schema AND pk.table_name = c.table_name AND pk.column_name = c.column_name
+LEFT JOIN (
+  SELECT kcu.table_schema, kcu.table_name, kcu.column_name,
+         ccu.table_schema AS ref_schema, ccu.table_name AS ref_table, ccu.column_name AS ref_col
+  FROM information_schema.table_constraints tc
+  JOIN information_schema.key_column_usage kcu
+    ON tc.constraint_name = kcu.constraint_name AND tc.table_schema = kcu.table_schema
+  JOIN information_schema.constraint_column_usage ccu
+    ON tc.constraint_name = ccu.constraint_name AND tc.table_schema = ccu.table_schema
+  WHERE tc.constraint_type = 'FOREIGN KEY'
+) fk ON fk.table_schema = c.table_schema AND fk.table_name = c.table_name AND fk.column_name = c.column_name
+WHERE t.table_schema NOT IN ('pg_catalog', 'information_schema')
+ORDER BY t.table_schema, t.table_name, c.ordinal_position;`
   },
   databricks: {
     title: 'Databricks Unity Catalog + Column Lineage Query',

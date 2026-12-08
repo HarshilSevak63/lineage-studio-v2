@@ -24,7 +24,7 @@ import {
 } from '../../core';
 import { useLineageStore } from '../../store/useLineageStore';
 
-type ConnectorPlatform = 'ssms' | 'snowflake' | 'databricks' | 'adf';
+type ConnectorPlatform = 'ssms' | 'snowflake' | 'postgres';
 type ConnectMode = 'static' | 'bridge';
 
 interface ConnectModalProps {
@@ -32,7 +32,7 @@ interface ConnectModalProps {
   onClose: () => void;
 }
 
-const DEFAULT_BRIDGE_URL = 'http://127.0.0.1:8787';
+const DEFAULT_BRIDGE_URL = 'http://localhost:8787';
 
 export function ConnectModal({ open, onClose }: ConnectModalProps) {
   const [connectMode, setConnectMode] = useState<ConnectMode>('static');
@@ -67,21 +67,13 @@ export function ConnectModal({ open, onClose }: ConnectModalProps) {
   const [sfDatabase, setSfDatabase] = useState('');
   const [sfSchema, setSfSchema] = useState('');
 
-  // Databricks fields
-  const [dbxHost, setDbxHost] = useState('');
-  const [dbxHttpPath, setDbxHttpPath] = useState('');
-  const [dbxToken, setDbxToken] = useState('');
-  const [dbxCatalog, setDbxCatalog] = useState('main');
-  const [dbxSchema, setDbxSchema] = useState('');
-
-  // Azure Data Factory fields
-  const [adfSubId, setAdfSubId] = useState('');
-  const [adfResourceGroup, setAdfResourceGroup] = useState('');
-  const [adfFactory, setAdfFactory] = useState('');
-  const [adfToken, setAdfToken] = useState('');
-  const [adfTenantId, setAdfTenantId] = useState('');
-  const [adfClientId, setAdfClientId] = useState('');
-  const [adfClientSecret, setAdfClientSecret] = useState('');
+  // PostgreSQL fields
+  const [pgHost, setPgHost] = useState('localhost');
+  const [pgPort, setPgPort] = useState('5432');
+  const [pgDatabase, setPgDatabase] = useState('');
+  const [pgSchema, setPgSchema] = useState('');
+  const [pgUser, setPgUser] = useState('postgres');
+  const [pgPassword, setPgPassword] = useState('');
 
   const existingTables = useLineageStore(s => s.model.tables);
   const importReplace = useLineageStore(s => s.importReplace);
@@ -139,30 +131,18 @@ export function ConnectModal({ open, onClose }: ConnectModalProps) {
         schema: sfSchema
       };
     }
-    if (platform === 'databricks') {
-      return {
-        platform: 'databricks',
-        host: dbxHost,
-        http_path: dbxHttpPath,
-        token: dbxToken,
-        catalog: dbxCatalog,
-        schema: dbxSchema
-      };
-    }
     return {
-      platform: 'adf',
-      subscription_id: adfSubId,
-      resource_group: adfResourceGroup,
-      factory_name: adfFactory,
-      bearer_token: adfToken,
-      tenant_id: adfTenantId,
-      client_id: adfClientId,
-      client_secret: adfClientSecret
+      platform: 'postgres',
+      host: pgHost,
+      port: Number(pgPort) || 5432,
+      database: pgDatabase,
+      schema: pgSchema,
+      user: pgUser,
+      password: pgPassword
     };
   };
 
   const handleCopySql = async () => {
-    if (platform === 'adf') return;
     const sqlText = STATIC_EXTRACTOR_QUERIES[platform].sql;
     try {
       await navigator.clipboard.writeText(sqlText);
@@ -186,7 +166,7 @@ export function ConnectModal({ open, onClose }: ConnectModalProps) {
   const applyStaticExtract = (mode: 'replace' | 'merge') => {
     const trimmed = staticInput.trim();
     if (!trimmed) {
-      setStatusMsg('Error: Paste query output CSV/JSON or ADF pipeline JSON first.');
+      setStatusMsg('Error: Paste query output CSV/JSON first.');
       return;
     }
     setBusy(true);
@@ -198,7 +178,7 @@ export function ConnectModal({ open, onClose }: ConnectModalProps) {
           raw = parseCatalogRowsToLineage(
             obj,
             mode === 'merge' ? existingTables : null,
-            platform === 'adf' ? undefined : platform
+            platform
           );
         } else {
           raw = parseImportTextToRaw(trimmed, mode === 'merge' ? existingTables : null);
@@ -207,7 +187,7 @@ export function ConnectModal({ open, onClose }: ConnectModalProps) {
         raw = parseCatalogRowsToLineage(
           parseCsvToCatalogRows(trimmed),
           mode === 'merge' ? existingTables : null,
-          platform === 'adf' ? undefined : platform
+          platform
         );
       } else {
         raw = parseImportTextToRaw(trimmed, mode === 'merge' ? existingTables : null);
@@ -262,8 +242,7 @@ export function ConnectModal({ open, onClose }: ConnectModalProps) {
   const tabs: Array<{ id: ConnectorPlatform; label: string }> = [
     { id: 'ssms', label: 'SQL Server (SSMS)' },
     { id: 'snowflake', label: 'Snowflake' },
-    { id: 'databricks', label: 'Databricks' },
-    { id: 'adf', label: 'Azure Data Factory' }
+    { id: 'postgres', label: 'PostgreSQL' }
   ];
 
   return (
@@ -397,47 +376,35 @@ export function ConnectModal({ open, onClose }: ConnectModalProps) {
         <div className="flex-1 space-y-3 overflow-y-auto p-5 text-xs">
           {connectMode === 'static' && (
             <div className="space-y-3">
-              {platform !== 'adf' ? (
-                <div className="rounded-xl border border-[var(--border-hairline)] bg-[var(--bg-canvas)] p-3">
-                  <div className="mb-1.5 flex items-center justify-between gap-2">
-                    <div>
-                      <div className="font-semibold text-[var(--text-primary)]">
-                        1. {STATIC_EXTRACTOR_QUERIES[platform].title}
-                      </div>
-                      <div className="text-[11px] text-[var(--text-muted)]">
-                        {STATIC_EXTRACTOR_QUERIES[platform].subtitle}
-                      </div>
+              <div className="rounded-xl border border-[var(--border-hairline)] bg-[var(--bg-canvas)] p-3">
+                <div className="mb-1.5 flex items-center justify-between gap-2">
+                  <div>
+                    <div className="font-semibold text-[var(--text-primary)]">
+                      1. {STATIC_EXTRACTOR_QUERIES[platform].title}
                     </div>
-                    <button
-                      type="button"
-                      id="btn-copy-extractor-sql"
-                      onClick={() => void handleCopySql()}
-                      className="inline-flex h-7 shrink-0 items-center gap-1.5 rounded-lg border border-[var(--border-strong)] bg-[var(--bg-surface)] px-2.5 text-[11px] font-medium hover:bg-[var(--bg-elevated)]"
-                    >
-                      {copiedSql ? <Check className="h-3 w-3 text-emerald-400" /> : <ClipboardCopy className="h-3 w-3" />}
-                      {copiedSql ? 'Copied' : 'Copy SQL Query'}
-                    </button>
+                    <div className="text-[11px] text-[var(--text-muted)]">
+                      {STATIC_EXTRACTOR_QUERIES[platform].subtitle}
+                    </div>
                   </div>
-                  <pre className="max-h-36 overflow-auto rounded-lg border border-[var(--border-hairline)] bg-[var(--bg-elevated)] p-2.5 font-[var(--font-mono)] text-[10.5px] leading-relaxed text-[var(--text-secondary)] select-all">
-                    {STATIC_EXTRACTOR_QUERIES[platform].sql}
-                  </pre>
+                  <button
+                    type="button"
+                    id="btn-copy-extractor-sql"
+                    onClick={() => void handleCopySql()}
+                    className="inline-flex h-7 shrink-0 items-center gap-1.5 rounded-lg border border-[var(--border-strong)] bg-[var(--bg-surface)] px-2.5 text-[11px] font-medium hover:bg-[var(--bg-elevated)]"
+                  >
+                    {copiedSql ? <Check className="h-3 w-3 text-emerald-400" /> : <ClipboardCopy className="h-3 w-3" />}
+                    {copiedSql ? 'Copied' : 'Copy SQL Query'}
+                  </button>
                 </div>
-              ) : (
-                <div className="rounded-xl border border-[var(--border-hairline)] bg-[var(--bg-canvas)] p-3">
-                  <div className="font-semibold text-[var(--text-primary)]">
-                    1. Export Azure Data Factory Pipeline / ARM JSON
-                  </div>
-                  <p className="mt-1 text-[11px] leading-relaxed text-[var(--text-muted)]">
-                    In Azure Data Factory Studio, export your ARM Template (<code className="font-[var(--font-mono)]">arm_template.json</code>),{' '}
-                    <code className="font-[var(--font-mono)]">pipeline/*.json</code>, or a bundle <code className="font-[var(--font-mono)]">{'{ pipelines: [...], datasets: [...] }'}</code>. Copy Activities & Data Flows are parsed into source → ADF pipeline → sink lineage automatically.
-                  </p>
-                </div>
-              )}
+                <pre className="max-h-36 overflow-auto rounded-lg border border-[var(--border-hairline)] bg-[var(--bg-elevated)] p-2.5 font-[var(--font-mono)] text-[10.5px] leading-relaxed text-[var(--text-secondary)] select-all">
+                  {STATIC_EXTRACTOR_QUERIES[platform].sql}
+                </pre>
+              </div>
 
               <div>
                 <div className="mb-1.5 flex items-center justify-between gap-2">
                   <label className="font-semibold text-[var(--text-primary)]">
-                    2. {platform === 'adf' ? 'Paste or Upload ADF JSON' : 'Paste or Upload Query Result (CSV / TSV / JSON)'}
+                    2. Paste or Upload Query Result (CSV / TSV / JSON)
                   </label>
                   <div>
                     <input
@@ -462,11 +429,7 @@ export function ConnectModal({ open, onClose }: ConnectModalProps) {
                   value={staticInput}
                   onChange={e => setStaticInput(e.target.value)}
                   rows={6}
-                  placeholder={
-                    platform === 'adf'
-                      ? '{"pipelines": [...], "datasets": [...]}  or ARM template resources[]...'
-                      : 'platform,schema_name,table_name,table_type,column_name,data_type,is_nullable,key_type,tags,upstream_ref\n...'
-                  }
+                  placeholder="platform,schema_name,table_name,table_type,column_name,data_type,is_nullable,key_type,tags,upstream_ref&#10;..."
                   className="w-full rounded-xl border border-[var(--border-hairline)] bg-[var(--bg-canvas)] p-2.5 font-[var(--font-mono)] text-[11px] leading-relaxed outline-none focus:border-[var(--accent)]"
                 />
               </div>
@@ -625,116 +588,61 @@ export function ConnectModal({ open, onClose }: ConnectModalProps) {
             </div>
           )}
 
-          {connectMode === 'bridge' && platform === 'databricks' && (
+          {connectMode === 'bridge' && platform === 'postgres' && (
             <div className="grid grid-cols-2 gap-3">
-              <div className="col-span-2">
-                <label className="mb-1 block font-medium text-[var(--text-secondary)]">Workspace Host URL *</label>
+              <div>
+                <label className="mb-1 block font-medium text-[var(--text-secondary)]">Host *</label>
                 <input
-                  value={dbxHost}
-                  onChange={e => setDbxHost(e.target.value)}
-                  placeholder="https://adb-1234567890.12.azuredatabricks.net"
-                  className="h-8 w-full rounded-lg border border-[var(--border-hairline)] bg-[var(--bg-canvas)] px-2.5 outline-none"
-                />
-              </div>
-              <div className="col-span-2">
-                <label className="mb-1 block font-medium text-[var(--text-secondary)]">SQL Warehouse ID / HTTP Path *</label>
-                <input
-                  value={dbxHttpPath}
-                  onChange={e => setDbxHttpPath(e.target.value)}
-                  placeholder="/sql/1.0/warehouses/abc123def456"
-                  className="h-8 w-full rounded-lg border border-[var(--border-hairline)] bg-[var(--bg-canvas)] px-2.5 font-[var(--font-mono)] outline-none"
-                />
-              </div>
-              <div className="col-span-2">
-                <label className="mb-1 block font-medium text-[var(--text-secondary)]">Personal Access Token *</label>
-                <input
-                  type="password"
-                  value={dbxToken}
-                  onChange={e => setDbxToken(e.target.value)}
-                  placeholder="dapi..."
-                  className="h-8 w-full rounded-lg border border-[var(--border-hairline)] bg-[var(--bg-canvas)] px-2.5 outline-none"
+                  value={pgHost}
+                  onChange={e => setPgHost(e.target.value)}
+                  placeholder="localhost"
+                  className="h-8 w-full rounded-lg border border-[var(--border-hairline)] bg-[var(--bg-canvas)] px-2.5 outline-none focus:border-[var(--accent)]"
                 />
               </div>
               <div>
-                <label className="mb-1 block font-medium text-[var(--text-secondary)]">Unity Catalog</label>
+                <label className="mb-1 block font-medium text-[var(--text-secondary)]">Port</label>
                 <input
-                  value={dbxCatalog}
-                  onChange={e => setDbxCatalog(e.target.value)}
-                  className="h-8 w-full rounded-lg border border-[var(--border-hairline)] bg-[var(--bg-canvas)] px-2.5 outline-none"
+                  value={pgPort}
+                  onChange={e => setPgPort(e.target.value)}
+                  placeholder="5432"
+                  className="h-8 w-full rounded-lg border border-[var(--border-hairline)] bg-[var(--bg-canvas)] px-2.5 outline-none focus:border-[var(--accent)]"
+                />
+              </div>
+              <div>
+                <label className="mb-1 block font-medium text-[var(--text-secondary)]">Database *</label>
+                <input
+                  value={pgDatabase}
+                  onChange={e => setPgDatabase(e.target.value)}
+                  placeholder="analytics"
+                  className="h-8 w-full rounded-lg border border-[var(--border-hairline)] bg-[var(--bg-canvas)] px-2.5 outline-none focus:border-[var(--accent)]"
                 />
               </div>
               <div>
                 <label className="mb-1 block font-medium text-[var(--text-secondary)]">Schema (optional)</label>
                 <input
-                  value={dbxSchema}
-                  onChange={e => setDbxSchema(e.target.value)}
-                  className="h-8 w-full rounded-lg border border-[var(--border-hairline)] bg-[var(--bg-canvas)] px-2.5 outline-none"
+                  value={pgSchema}
+                  onChange={e => setPgSchema(e.target.value)}
+                  placeholder="public (leave blank for all)"
+                  className="h-8 w-full rounded-lg border border-[var(--border-hairline)] bg-[var(--bg-canvas)] px-2.5 outline-none focus:border-[var(--accent)]"
                 />
               </div>
-            </div>
-          )}
-
-          {connectMode === 'bridge' && platform === 'adf' && (
-            <div className="grid grid-cols-2 gap-3">
               <div>
-                <label className="mb-1 block font-medium text-[var(--text-secondary)]">Subscription ID *</label>
+                <label className="mb-1 block font-medium text-[var(--text-secondary)]">User *</label>
                 <input
-                  value={adfSubId}
-                  onChange={e => setAdfSubId(e.target.value)}
-                  className="h-8 w-full rounded-lg border border-[var(--border-hairline)] bg-[var(--bg-canvas)] px-2.5 font-[var(--font-mono)] outline-none"
+                  value={pgUser}
+                  onChange={e => setPgUser(e.target.value)}
+                  placeholder="postgres"
+                  className="h-8 w-full rounded-lg border border-[var(--border-hairline)] bg-[var(--bg-canvas)] px-2.5 outline-none focus:border-[var(--accent)]"
                 />
               </div>
               <div>
-                <label className="mb-1 block font-medium text-[var(--text-secondary)]">Resource Group *</label>
-                <input
-                  value={adfResourceGroup}
-                  onChange={e => setAdfResourceGroup(e.target.value)}
-                  className="h-8 w-full rounded-lg border border-[var(--border-hairline)] bg-[var(--bg-canvas)] px-2.5 outline-none"
-                />
-              </div>
-              <div>
-                <label className="mb-1 block font-medium text-[var(--text-secondary)]">Factory Name *</label>
-                <input
-                  value={adfFactory}
-                  onChange={e => setAdfFactory(e.target.value)}
-                  className="h-8 w-full rounded-lg border border-[var(--border-hairline)] bg-[var(--bg-canvas)] px-2.5 outline-none"
-                />
-              </div>
-              <div>
-                <label className="mb-1 block font-medium text-[var(--text-secondary)]">Bearer Token (az account get-access-token)</label>
+                <label className="mb-1 block font-medium text-[var(--text-secondary)]">Password</label>
                 <input
                   type="password"
-                  value={adfToken}
-                  onChange={e => setAdfToken(e.target.value)}
-                  placeholder="Optional if using Service Principal"
-                  className="h-8 w-full rounded-lg border border-[var(--border-hairline)] bg-[var(--bg-canvas)] px-2.5 outline-none"
+                  value={pgPassword}
+                  onChange={e => setPgPassword(e.target.value)}
+                  className="h-8 w-full rounded-lg border border-[var(--border-hairline)] bg-[var(--bg-canvas)] px-2.5 outline-none focus:border-[var(--accent)]"
                 />
-              </div>
-              <div>
-                <label className="mb-1 block font-medium text-[var(--text-secondary)]">Tenant ID (optional SP)</label>
-                <input
-                  value={adfTenantId}
-                  onChange={e => setAdfTenantId(e.target.value)}
-                  className="h-8 w-full rounded-lg border border-[var(--border-hairline)] bg-[var(--bg-canvas)] px-2.5 outline-none"
-                />
-              </div>
-              <div>
-                <label className="mb-1 block font-medium text-[var(--text-secondary)]">Client ID / Secret (optional)</label>
-                <div className="flex gap-1.5">
-                  <input
-                    value={adfClientId}
-                    onChange={e => setAdfClientId(e.target.value)}
-                    placeholder="Client ID"
-                    className="h-8 w-1/2 rounded-lg border border-[var(--border-hairline)] bg-[var(--bg-canvas)] px-2 outline-none"
-                  />
-                  <input
-                    type="password"
-                    value={adfClientSecret}
-                    onChange={e => setAdfClientSecret(e.target.value)}
-                    placeholder="Secret"
-                    className="h-8 w-1/2 rounded-lg border border-[var(--border-hairline)] bg-[var(--bg-canvas)] px-2 outline-none"
-                  />
-                </div>
               </div>
             </div>
           )}

@@ -120,6 +120,75 @@ class TestConnectorBridge(unittest.TestCase):
         self.assertEqual(platforms["adf_pl.pl_ingest_orders"], "adf")
         self.assertEqual(platforms["adf_ds.ds_sf_stg_orders"], "snowflake")
 
+    def test_normalize_schema_filter(self) -> None:
+        self.assertEqual(extractors._normalize_schema_filter(""), "")
+        self.assertEqual(extractors._normalize_schema_filter("all"), "")
+        self.assertEqual(extractors._normalize_schema_filter(" ALL "), "")
+        self.assertEqual(extractors._normalize_schema_filter("*"), "")
+        self.assertEqual(extractors._normalize_schema_filter("PUBLIC"), "PUBLIC")
+
+    def test_extract_snowflake_all_schema_unfiltered(self) -> None:
+        cur = MagicMock()
+        cur.fetchall.side_effect = [
+            [("PUBLIC", "MOVIES", "BASE TABLE", None, "ID", "NUMBER", "NO", None)],
+            [],
+            [],
+        ]
+        conn = MagicMock()
+        conn.cursor.return_value = cur
+        mock_sf = MagicMock()
+        mock_sf.connect.return_value = conn
+
+        with patch.object(extractors, "sf_connector", mock_sf):
+            res = extractors.extract_snowflake(
+                {
+                    "account": "ACC",
+                    "user": "USR",
+                    "password": "PWD",
+                    "database": "MOVIES_DATA",
+                    "schema": "all",
+                }
+            )
+
+        self.assertEqual(len(res["tables"]), 1)
+        connect_kwargs = mock_sf.connect.call_args.kwargs
+        self.assertNotIn("schema", connect_kwargs)
+
+    def test_extract_postgres_mocked(self) -> None:
+        cur = MagicMock()
+        cur.fetchall.side_effect = [
+            # Columns
+            [
+                ("public", "customers", "BASE TABLE", "customer_id", "integer", None, 32, 0, "NO"),
+                ("public", "orders", "BASE TABLE", "order_id", "integer", None, 32, 0, "NO"),
+                ("public", "orders", "BASE TABLE", "customer_id", "integer", None, 32, 0, "NO"),
+                ("public", "v_orders", "VIEW", "order_id", "integer", None, 32, 0, "NO"),
+            ],
+            # PK/FK constraints
+            [
+                ("public", "customers", "customer_id", "PRIMARY KEY"),
+                ("public", "orders", "order_id", "PRIMARY KEY"),
+                ("public", "orders", "customer_id", "FOREIGN KEY"),
+            ],
+            # FK edges
+            [("public", "orders", "customer_id", "public", "customers", "customer_id")],
+            # pg_views
+            [("public", "v_orders", "SELECT order_id FROM public.orders")],
+        ]
+        conn = MagicMock()
+        conn.cursor.return_value = cur
+        mock_pg = MagicMock()
+        mock_pg.connect.return_value = conn
+
+        with patch.object(extractors, "psycopg2", mock_pg):
+            res = extractors.extract_postgres({"host": "localhost", "database": "appdb", "user": "postgres"})
+
+        self.assertEqual(res["title"], "PostgreSQL: appdb")
+        self.assertEqual(len(res["tables"]), 3)
+        self.assertEqual(res["tables"][0]["platform"], "postgres")
+        self.assertTrue(any(e["from"] == "public.customers.customer_id" and e["to"] == "public.orders.customer_id" for e in res["edges"]))
+        self.assertTrue(any(e["from"] == "public.orders.order_id" and e["to"] == "public.v_orders.order_id" for e in res["edges"]))
+
 
 if __name__ == "__main__":
     unittest.main()

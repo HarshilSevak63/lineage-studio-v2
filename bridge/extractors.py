@@ -20,6 +20,11 @@ try:
 except ImportError:  # pragma: no cover
     sf_connector = None
 
+try:
+    import psycopg2
+except ImportError:  # pragma: no cover
+    psycopg2 = None
+
 
 def _infer_layer(name: str, schema: str = "", mat: str = "") -> str:
     s = f"{schema}.{name}".lower()
@@ -57,6 +62,12 @@ def _layer_palette_for_tables(tables: list[dict[str, Any]]) -> dict[str, dict[st
     return out or catalog
 
 
+def _normalize_schema_filter(raw: Any) -> str:
+    """Normalize optional schema filter; treat 'all' or '*' as unfiltered."""
+    s = str(raw or "").strip()
+    return "" if s.lower() in ("", "all", "*") else s
+
+
 def extract_ssms(cfg: dict[str, Any]) -> dict[str, Any]:
     if not pyodbc:
         raise RuntimeError("pyodbc is not installed. Run: pip install pyodbc")
@@ -66,7 +77,7 @@ def extract_ssms(cfg: dict[str, Any]) -> dict[str, Any]:
         raise ValueError("SQL Server requires 'server' and 'database'.")
 
     driver = str(cfg.get("driver") or "ODBC Driver 17 for SQL Server").strip()
-    schema_filter = str(cfg.get("schema") or "").strip()
+    schema_filter = _normalize_schema_filter(cfg.get("schema"))
     auth = str(cfg.get("auth") or "trusted").lower()
     if auth == "sql":
         uid = str(cfg.get("username") or "")
@@ -285,14 +296,13 @@ def extract_snowflake(cfg: dict[str, Any]) -> dict[str, Any]:
         conn_kwargs["authenticator"] = "externalbrowser"
     else:
         conn_kwargs["password"] = str(cfg.get("password") or "")
+    schema_filter = _normalize_schema_filter(cfg.get("schema")).upper()
     if cfg.get("role"):
         conn_kwargs["role"] = str(cfg["role"])
     if cfg.get("warehouse"):
         conn_kwargs["warehouse"] = str(cfg["warehouse"])
-    if cfg.get("schema"):
-        conn_kwargs["schema"] = str(cfg["schema"])
-
-    schema_filter = str(cfg.get("schema") or "").strip().upper()
+    if schema_filter:
+        conn_kwargs["schema"] = schema_filter
     conn = sf_connector.connect(**conn_kwargs)
     try:
         cur = conn.cursor()
@@ -419,7 +429,7 @@ def extract_databricks(cfg: dict[str, Any]) -> dict[str, Any]:
     http_path = str(cfg.get("http_path") or "").strip()
     token = str(cfg.get("token") or "").strip()
     catalog = str(cfg.get("catalog") or "main").strip()
-    schema = str(cfg.get("schema") or "").strip()
+    schema = _normalize_schema_filter(cfg.get("schema"))
     if not host or not http_path or not token:
         raise ValueError("Databricks requires 'host', 'http_path', and 'token'.")
 
@@ -642,12 +652,184 @@ def extract_adf(cfg: dict[str, Any]) -> dict[str, Any]:
     }
 
 
+def extract_postgres(cfg: dict[str, Any]) -> dict[str, Any]:
+    if not psycopg2:
+        raise RuntimeError("psycopg2 is not installed. Run: pip install psycopg2-binary")
+    host = str(cfg.get("host") or "localhost").strip()
+    port = int(cfg.get("port") or 5432)
+    database = str(cfg.get("database") or "").strip()
+    user = str(cfg.get("user") or "").strip()
+    password = str(cfg.get("password") or "")
+    if not database or not user:
+        raise ValueError("PostgreSQL requires 'database' and 'user'.")
+
+    schema_filter = _normalize_schema_filter(cfg.get("schema"))
+    conn = psycopg2.connect(
+        host=host,
+        port=port,
+        dbname=database,
+        user=user,
+        password=password,
+        connect_timeout=15,
+    )
+    try:
+        cur = conn.cursor()
+        schema_clause = "AND t.table_schema = %s" if schema_filter else ""
+        params: list[Any] = [schema_filter] if schema_filter else []
+
+        cur.execute(
+            f"""
+            SELECT t.table_schema, t.table_name, t.table_type,
+                   c.column_name, c.data_type,
+                   c.character_maximum_length, c.numeric_precision, c.numeric_scale,
+                   c.is_nullable
+            FROM information_schema.tables t
+            JOIN information_schema.columns c
+              ON t.table_schema = c.table_schema AND t.table_name = c.table_name
+            WHERE t.table_schema NOT IN ('pg_catalog', 'information_schema')
+              {schema_clause}
+            ORDER BY t.table_schema, t.table_name, c.ordinal_position
+            """,
+            params,
+        )
+        rows = cur.fetchall()
+
+        cur.execute(
+            """
+            SELECT kcu.table_schema, kcu.table_name, kcu.column_name, tc.constraint_type
+            FROM information_schema.table_constraints tc
+            JOIN information_schema.key_column_usage kcu
+              ON tc.constraint_name = kcu.constraint_name
+             AND tc.table_schema = kcu.table_schema
+            WHERE tc.constraint_type IN ('PRIMARY KEY', 'FOREIGN KEY')
+              AND tc.table_schema NOT IN ('pg_catalog', 'information_schema')
+            """
+        )
+        pk_cols: set[tuple[str, str, str]] = set()
+        fk_cols: set[tuple[str, str, str]] = set()
+        for r in cur.fetchall():
+            key = (str(r[0]), str(r[1]), str(r[2]))
+            if r[3] == "PRIMARY KEY":
+                pk_cols.add(key)
+            else:
+                fk_cols.add(key)
+
+        cur.execute(
+            """
+            SELECT kcu.table_schema, kcu.table_name, kcu.column_name,
+                   ccu.table_schema, ccu.table_name, ccu.column_name
+            FROM information_schema.table_constraints tc
+            JOIN information_schema.key_column_usage kcu
+              ON tc.constraint_name = kcu.constraint_name
+             AND tc.table_schema = kcu.table_schema
+            JOIN information_schema.constraint_column_usage ccu
+              ON tc.constraint_name = ccu.constraint_name
+             AND tc.table_schema = ccu.table_schema
+            WHERE tc.constraint_type = 'FOREIGN KEY'
+              AND tc.table_schema NOT IN ('pg_catalog', 'information_schema')
+            """
+        )
+        fk_edges_raw = cur.fetchall()
+
+        view_clause = "AND schemaname = %s" if schema_filter else ""
+        cur.execute(
+            f"""
+            SELECT schemaname, viewname, definition
+            FROM pg_views
+            WHERE schemaname NOT IN ('pg_catalog', 'information_schema')
+              {view_clause}
+            """,
+            params,
+        )
+        view_rows = cur.fetchall()
+    finally:
+        conn.close()
+
+    tables_by_id: dict[str, dict[str, Any]] = {}
+    lookup: dict[str, str] = {}
+    for r in rows:
+        sch, tname, ttype, cname, dtype, char_len, num_prec, num_scale, is_null = r
+        tid = f"{sch}.{tname}"
+        if tid not in tables_by_id:
+            mat = "VIEW" if "VIEW" in str(ttype).upper() else "TABLE"
+            tables_by_id[tid] = {
+                "id": tid,
+                "name": str(tname),
+                "schema": f"{database}.{sch}",
+                "layer": _infer_layer(str(tname), str(sch), mat),
+                "platform": "postgres",
+                "materialization": mat,
+                "tags": ["view"] if mat == "VIEW" else ["table"],
+                "meaning": f"PostgreSQL {mat.lower()} {sch}.{tname}",
+                "columns": [],
+            }
+            lookup[tid.lower()] = tid
+            lookup[str(tname).lower()] = tid
+
+        full_dt = str(dtype or "").upper()
+        if char_len and int(char_len) > 0:
+            full_dt = f"{full_dt}({char_len})"
+        elif num_prec and str(dtype).lower() in ("numeric", "decimal"):
+            full_dt = f"{full_dt}({num_prec},{num_scale or 0})"
+
+        col_entry: dict[str, Any] = {
+            "name": str(cname),
+            "dataType": full_dt,
+            "nullable": str(is_null).upper() == "YES",
+        }
+        if (str(sch), str(tname), str(cname)) in pk_cols:
+            col_entry["isPk"] = True
+        if (str(sch), str(tname), str(cname)) in fk_cols:
+            col_entry["isFk"] = True
+        tables_by_id[tid]["columns"].append(col_entry)
+
+    edges: list[dict[str, Any]] = []
+    seen_keys: set[str] = set()
+    for r in fk_edges_raw:
+        dst_id = f"{r[0]}.{r[1]}"
+        src_id = f"{r[3]}.{r[4]}"
+        if src_id in tables_by_id and dst_id in tables_by_id:
+            ek = f"{src_id}.{r[5]}->{dst_id}.{r[2]}"
+            if ek not in seen_keys:
+                seen_keys.add(ek)
+                edges.append(
+                    {
+                        "from": f"{src_id}.{r[5]}",
+                        "to": f"{dst_id}.{r[2]}",
+                        "dotted": True,
+                        "note": "PostgreSQL Foreign Key",
+                    }
+                )
+
+    for sch, vname, vdef in view_rows:
+        vid = f"{sch}.{vname}"
+        if vid not in tables_by_id or not vdef:
+            continue
+        ast_edges, _ = extract_view_column_lineage(vid, str(vdef), "postgres", lookup)
+        for ed in ast_edges:
+            key = f"{ed['from']}->{ed['to']}"
+            if key not in seen_keys:
+                seen_keys.add(key)
+                edges.append(ed)
+
+    tables = list(tables_by_id.values())
+    return {
+        "title": f"PostgreSQL: {database}",
+        "description": f"Extracted {len(tables)} objects & {len(edges)} lineage edges from PostgreSQL",
+        "layers": _layer_palette_for_tables(tables),
+        "tables": tables,
+        "edges": edges,
+    }
+
+
 def dispatch_extract(payload: dict[str, Any]) -> dict[str, Any]:
     plat = str(payload.get("platform") or "").lower()
     if plat == "ssms":
         return extract_ssms(payload)
     if plat == "snowflake":
         return extract_snowflake(payload)
+    if plat == "postgres":
+        return extract_postgres(payload)
     if plat == "databricks":
         return extract_databricks(payload)
     if plat == "adf":
@@ -659,6 +841,7 @@ def get_driver_capabilities() -> dict[str, bool]:
     return {
         "ssms": pyodbc is not None,
         "snowflake": sf_connector is not None,
+        "postgres": psycopg2 is not None,
         "databricks": True,
         "adf": True,
         "sqlglot": sql_ast_lineage.sqlglot is not None,
