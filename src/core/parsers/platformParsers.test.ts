@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import {
+  STATIC_EXTRACTOR_QUERIES,
   isAdfObj,
   isCatalogRowArray,
   looksLikeCatalogCsv,
@@ -234,5 +235,6 @@ describe('Azure Data Factory (ADF) Parser & Cross-Platform End-to-End Merge', ()
     expect(
       model.edges.some(e => e.fromNode === 'RAW.raw_orders' && e.toNode === 'MARTS.mart_orders')
     ).toBe(true);
+    expect(STATIC_EXTRACTOR_QUERIES.postgres.sql).toContain('information_schema.tables');
   });
 });
