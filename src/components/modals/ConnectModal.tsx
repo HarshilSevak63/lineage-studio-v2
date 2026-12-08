@@ -233,7 +233,13 @@ export function ConnectModal({ open, onClose }: ConnectModalProps) {
       );
       onClose();
     } catch (err) {
-      setStatusMsg(`Error: ${(err as Error).message}`);
+      const msg = (err as Error).message || 'Request failed';
+      if (msg === 'Failed to fetch' || msg.includes('NetworkError') || msg.includes('fetch')) {
+        setBridgeStatus('offline');
+        setStatusMsg(`Cannot reach bridge at ${bridgeUrl} — run "python bridge/server.py" locally or use Static Extractors.`);
+      } else {
+        setStatusMsg(`Error: ${msg}`);
+      }
     } finally {
       setBusy(false);
     }
