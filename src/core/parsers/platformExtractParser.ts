@@ -76,14 +76,46 @@ function splitCsvLine(line: string, delim = ','): string[] {
   return out;
 }
 
+const KNOWN_PLATFORMS = new Set([
+  'ssms',
+  'snowflake',
+  'postgres',
+  'postgresql',
+  'databricks',
+  'redshift',
+  'bigquery',
+  'dbt'
+]);
+
+const KNOWN_TABLE_TYPES = new Set([
+  'BASE TABLE',
+  'VIEW',
+  'TABLE',
+  'MATERIALIZED VIEW',
+  'EXTERNAL TABLE',
+  'LOCAL TEMPORARY'
+]);
+
+function hasCatalogHeader(cols: string[]): boolean {
+  const lower = cols.map(c => c.toLowerCase());
+  const hasTable = lower.includes('table_name') || lower.includes('table');
+  const hasColOrType = lower.includes('column_name') || lower.includes('column') || lower.includes('schema_name');
+  return hasTable && hasColOrType && lower.some(c => KNOWN_HEADERS.has(c));
+}
+
+function looksLikeHeaderlessCatalogRow(cols: string[]): boolean {
+  if (cols.length < 6) return false;
+  const plat = cols[0].toLowerCase();
+  const tableType = (cols[3] || '').toUpperCase();
+  return KNOWN_PLATFORMS.has(plat) || KNOWN_TABLE_TYPES.has(tableType);
+}
+
 export function looksLikeCatalogCsv(txt: string): boolean {
   const firstLine = String(txt || '').trim().split(/\r?\n/)[0] || '';
   if (!firstLine.includes(',') && !firstLine.includes('\t')) return false;
   const delim = firstLine.includes('\t') ? '\t' : ',';
-  const cols = splitCsvLine(firstLine, delim).map(c => c.toLowerCase());
-  const hasTable = cols.includes('table_name') || cols.includes('table');
-  const hasColOrType = cols.includes('column_name') || cols.includes('column') || cols.includes('schema_name');
-  return hasTable && hasColOrType && cols.some(c => KNOWN_HEADERS.has(c));
+  const cols = splitCsvLine(firstLine, delim);
+  return hasCatalogHeader(cols) || looksLikeHeaderlessCatalogRow(cols);
 }
 
 export function isCatalogRowArray(obj: unknown): obj is StaticCatalogRow[] {
@@ -100,11 +132,28 @@ export function parseCsvToCatalogRows(csvText: string): StaticCatalogRow[] {
     .trim()
     .split(/\r?\n/)
     .filter(l => l.trim().length > 0);
-  if (lines.length < 2) throw new Error('Catalog CSV must contain header and at least one row.');
+  if (!lines.length) throw new Error('Catalog CSV is empty.');
   const delim = lines[0].includes('\t') ? '\t' : ',';
-  const headers = splitCsvLine(lines[0], delim).map(h => h.toLowerCase());
+  const firstCols = splitCsvLine(lines[0], delim);
+  const headerPresent = hasCatalogHeader(firstCols);
+
+  let headers: string[];
+  let startIdx: number;
+  if (headerPresent) {
+    if (lines.length < 2) throw new Error('Catalog CSV must contain header and at least one row.');
+    headers = firstCols.map(h => h.toLowerCase());
+    startIdx = 1;
+  } else {
+    // Support headerless exports (e.g., SSMS default grid copy/CSV without column headers)
+    const isSnowflakeNoHeader = firstCols[0].toLowerCase() === 'snowflake';
+    headers = isSnowflakeNoHeader
+      ? ['platform', 'schema_name', 'table_name', 'table_type', 'column_name', 'data_type', 'is_nullable', 'tags', 'description']
+      : ['platform', 'schema_name', 'table_name', 'table_type', 'column_name', 'data_type', 'is_nullable', 'key_type', 'upstream_ref', 'tags', 'description'];
+    startIdx = 0;
+  }
+
   const rows: StaticCatalogRow[] = [];
-  for (let i = 1; i < lines.length; i++) {
+  for (let i = startIdx; i < lines.length; i++) {
     const vals = splitCsvLine(lines[i], delim);
     const row: Record<string, string> = {};
     headers.forEach((h, idx) => {
