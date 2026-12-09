@@ -234,6 +234,26 @@ function makeCleanColumn(val: string, note = ''): { name: string; note: string }
   return { name: val.trim(), note: note.trim() };
 }
 
+function buildDiffColModes(
+  diff: DiffState,
+  baseModes: Record<string, ColumnViewMode>
+): Record<string, ColumnViewMode> {
+  const modes: Record<string, ColumnViewMode> = { ...baseModes };
+  diff.mergedModel.tables.forEach(t => {
+    if (
+      diff.addedNodes.has(t.id) ||
+      diff.removedNodes.has(t.id) ||
+      diff.changedNodes.has(t.id) ||
+      t.cols.some(
+        c => diff.addedCols.has(`${t.id}::${c.name}`) || diff.removedCols.has(`${t.id}::${c.name}`)
+      )
+    ) {
+      modes[t.id] = 'all';
+    }
+  });
+  return modes;
+}
+
 export const useLineageStore = create<LineageStoreState>()(
   temporal(
     (set, get) => {
@@ -592,9 +612,16 @@ export const useLineageStore = create<LineageStoreState>()(
 
           const nextModel = cloneModelForMutation(curModel);
           autoLayout(nextModel, false, nextModes);
+          const curDiff = get().diffState;
+          let nextDiff: DiffState | null = curDiff;
+          if (curDiff) {
+            const nextMerged = cloneModelForMutation(curDiff.mergedModel);
+            nextDiff = { ...curDiff, mergedModel: nextMerged };
+            autoLayout(nextDiff.mergedModel, true, buildDiffColModes(nextDiff, nextModes));
+          }
           useLineageStore.temporal.getState().pause();
           try {
-            set({ nodeColModes: nextModes, model: nextModel });
+            set({ nodeColModes: nextModes, model: nextModel, ...(curDiff ? { diffState: nextDiff } : {}) });
           } finally {
             useLineageStore.temporal.getState().resume();
           }
@@ -606,9 +633,16 @@ export const useLineageStore = create<LineageStoreState>()(
           delete nextModes[nodeId];
           const nextModel = cloneModelForMutation(get().model);
           autoLayout(nextModel, false, nextModes);
+          const curDiff = get().diffState;
+          let nextDiff: DiffState | null = curDiff;
+          if (curDiff) {
+            const nextMerged = cloneModelForMutation(curDiff.mergedModel);
+            nextDiff = { ...curDiff, mergedModel: nextMerged };
+            autoLayout(nextDiff.mergedModel, true, buildDiffColModes(nextDiff, nextModes));
+          }
           useLineageStore.temporal.getState().pause();
           try {
-            set({ nodeColModes: nextModes, model: nextModel });
+            set({ nodeColModes: nextModes, model: nextModel, ...(curDiff ? { diffState: nextDiff } : {}) });
           } finally {
             useLineageStore.temporal.getState().resume();
           }
@@ -622,11 +656,22 @@ export const useLineageStore = create<LineageStoreState>()(
           });
           const nextModel = cloneModelForMutation(cur);
           autoLayout(nextModel, false, nextModes);
+          const curDiff = get().diffState;
+          let nextDiff: DiffState | null = curDiff;
+          if (curDiff) {
+            const nextMerged = cloneModelForMutation(curDiff.mergedModel);
+            curDiff.mergedModel.tables.forEach(t => {
+              if (t.cols.length > 0) nextModes[t.id] = 'all';
+            });
+            nextDiff = { ...curDiff, mergedModel: nextMerged };
+            autoLayout(nextDiff.mergedModel, true, buildDiffColModes(nextDiff, nextModes));
+          }
           useLineageStore.temporal.getState().pause();
           try {
             set(state => ({
               nodeColModes: nextModes,
               model: nextModel,
+              ...(curDiff ? { diffState: nextDiff } : {}),
               viewportFitNonce: state.viewportFitNonce + 1
             }));
           } finally {
@@ -638,11 +683,19 @@ export const useLineageStore = create<LineageStoreState>()(
           const nextModes: Record<string, ColumnViewMode> = {};
           const nextModel = cloneModelForMutation(get().model);
           autoLayout(nextModel, false, nextModes);
+          const curDiff = get().diffState;
+          let nextDiff: DiffState | null = curDiff;
+          if (curDiff) {
+            const nextMerged = cloneModelForMutation(curDiff.mergedModel);
+            nextDiff = { ...curDiff, mergedModel: nextMerged };
+            autoLayout(nextDiff.mergedModel, true, buildDiffColModes(nextDiff, nextModes));
+          }
           useLineageStore.temporal.getState().pause();
           try {
             set(state => ({
               nodeColModes: nextModes,
               model: nextModel,
+              ...(curDiff ? { diffState: nextDiff } : {}),
               viewportFitNonce: state.viewportFitNonce + 1
             }));
           } finally {
@@ -1058,7 +1111,7 @@ export const useLineageStore = create<LineageStoreState>()(
         enterDiffMode: baselineText => {
           const baseline = parseSource(baselineText);
           const diff = computeModelDiff(get().model, baseline);
-          autoLayout(diff.mergedModel, false);
+          autoLayout(diff.mergedModel, true, buildDiffColModes(diff, get().nodeColModes));
           set(state => ({
             diffState: diff,
             editMode: false,

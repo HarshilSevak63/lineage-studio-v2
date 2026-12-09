@@ -14,7 +14,9 @@ export function DetailedMinimap({ highlightState, containerSize }: DetailedMinim
   const draggingRef = useRef(false);
   const transformRef = useRef<{ minX: number; minY: number; scale: number; offX: number; offY: number } | null>(null);
 
-  const model = useLineageStore(s => s.diffState?.mergedModel || s.model);
+  const rawModel = useLineageStore(s => s.model);
+  const diffState = useLineageStore(s => s.diffState);
+  const model = diffState?.mergedModel || rawModel;
   const theme = useLineageStore(s => s.theme);
   const hiddenLayers = useLineageStore(s => s.hiddenLayers);
   const hiddenNodes = useLineageStore(s => s.hiddenNodes);
@@ -74,7 +76,13 @@ export function DetailedMinimap({ highlightState, containerSize }: DetailedMinim
     visibleTables.forEach(t => {
       const x = t.x ?? 0;
       const y = t.y ?? 0;
-      const h = estimateNodeHeight(t, nodeColModes[t.id] || 'collapsed');
+      const isDiffExpanded =
+        diffState &&
+        (diffState.addedNodes.has(t.id) ||
+          diffState.removedNodes.has(t.id) ||
+          diffState.changedNodes.has(t.id));
+      const mode = isDiffExpanded ? 'all' : (nodeColModes[t.id] || 'collapsed');
+      const h = estimateNodeHeight(t, mode);
       boxes.set(t.id, { x, y, w: NODE_W, h, t });
       minX = Math.min(minX, x);
       minY = Math.min(minY, y);
@@ -155,7 +163,12 @@ export function DetailedMinimap({ highlightState, containerSize }: DetailedMinim
       }
 
       if (rh - hdrH >= 8 && t.cols.length) {
-        const mode = nodeColModes[t.id] || 'collapsed';
+        const isDiffExpanded =
+          diffState &&
+          (diffState.addedNodes.has(t.id) ||
+            diffState.removedNodes.has(t.id) ||
+            diffState.changedNodes.has(t.id));
+        const mode = isDiffExpanded ? 'all' : (nodeColModes[t.id] || 'collapsed');
         const visCols =
           mode === 'all'
             ? t.cols
@@ -197,7 +210,7 @@ export function DetailedMinimap({ highlightState, containerSize }: DetailedMinim
       ctx.lineWidth = 1.4;
       ctx.strokeRect(mx, my, mw, mh);
     }
-  }, [model, theme, hiddenLayers, hiddenNodes, hideUnrelated, highlightState, viewport, containerSize, collapsed, nodeColModes]);
+  }, [model, diffState, theme, hiddenLayers, hiddenNodes, hideUnrelated, highlightState, viewport, containerSize, collapsed, nodeColModes]);
 
   const panToClientPoint = (clientX: number, clientY: number) => {
     const canvas = canvasRef.current;
