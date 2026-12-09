@@ -77,7 +77,17 @@ describe('useLineageStore & Zundo Undo/Redo', () => {
 
     const baseline = getPresetSource('saas');
     useLineageStore.getState().enterDiffMode(baseline);
-    expect(useLineageStore.getState().diffState).not.toBeNull();
+    const diff = useLineageStore.getState().diffState;
+    expect(diff).not.toBeNull();
+    // Ensure diff nodes in the same rank column are spaced for expanded diff columns without overlap
+    const sourceTables = (diff?.mergedModel.tables || [])
+      .filter(t => t.layer === 'source')
+      .sort((a, b) => (a.y ?? 0) - (b.y ?? 0));
+    for (let i = 1; i < sourceTables.length; i++) {
+      const prev = sourceTables[i - 1];
+      const cur = sourceTables[i];
+      expect((cur.y ?? 0) - (prev.y ?? 0)).toBeGreaterThan(180);
+    }
     useLineageStore.getState().exitDiffMode();
     expect(useLineageStore.getState().diffState).toBeNull();
   });
