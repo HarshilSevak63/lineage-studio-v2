@@ -11,7 +11,7 @@ This document summarizes everything built so far in **Lineage Studio v2** so you
 - **Branches:**
   - `main` — production branch; merging PRs or pushing to `main` triggers GitHub Pages deployment via `.github/workflows/deploy.yml`.
   - `development` — active working branch for changes and PRs into `main`.
-- **Current Git Status (at handoff):** Clean working tree on `development`, synced with `origin/development` (`d393f90`) and merged into `origin/main` (`cb260cb`).
+- **Current Git Status (at handoff):** On `development` (HEAD `a50d548`) with PostgreSQL support, headerless CSV parsing, bridge Private Network Access headers, and `.gitignore` cleanup applied.
 
 ---
 
@@ -23,7 +23,7 @@ This document summarizes everything built so far in **Lineage Studio v2** so you
 - **Code Editor:** CodeMirror 6 (`@uiw/react-codemirror`, `@codemirror/lang-json`, `@codemirror/lang-yaml`, `@codemirror/lang-sql`)
 - **YAML & Icons:** `js-yaml`, `lucide-react`
 - **Testing:** Vitest (`src/**/*.test.ts`), Python `unittest` (`bridge/test_bridge.py`)
-- **Optional Local Connector Bridge:** Python 3.12 stdlib HTTP server (`bridge/server.py`) with `pyodbc`, `snowflake-connector-python`, `sqlglot`, `requests`
+- **Optional Local Connector Bridge:** Python 3.12 stdlib HTTP server (`bridge/server.py`) with `pyodbc`, `snowflake-connector-python`, `psycopg2-binary`, `sqlglot`, `requests`
 
 ---
 
@@ -58,10 +58,10 @@ This document summarizes everything built so far in **Lineage Studio v2** so you
   - `dbtSchemaParser.ts` & `dbtManifestParser.ts`: Parses dbt `schema.yml` and `manifest.json`.
   - `dbtAutoLinker.ts`: Classifies dbt folder layers (`source`, `staging`, `intermediate`, `core`, `finance`, `marketing`, `mart`, `final`) and infers cross-layer column links (`Link dbt`).
 - **Static Extractors — Zero Backend (`ConnectModal.tsx` → `Static Extractors (No Backend)`):**
-  - `platformExtractParser.ts`: Copyable read-only metadata queries for **SQL Server (SSMS)**, **Snowflake**, and **Databricks** + CSV/TSV/JSON catalog parser.
-  - `adfParser.ts`: Parses **Azure Data Factory** single pipeline JSON, `{ pipelines, datasets }` bundles, and ARM templates (`Microsoft.DataFactory/...`), supporting **Replace Current** and **+ Add to End-to-End** cross-platform merging.
+  - `platformExtractParser.ts`: Copyable read-only metadata queries for **SQL Server (SSMS)**, **Snowflake**, and **PostgreSQL** + CSV/TSV/JSON catalog parser (including **headerless** CSV/TSV exports such as SSMS default grid copy).
+  - `adfParser.ts`: Parses **Azure Data Factory** single pipeline JSON, `{ pipelines, datasets }` bundles, and ARM templates (`Microsoft.DataFactory/...`), supporting **Replace Current** and **+ Add to End-to-End** cross-platform merging via Import / Code Workbench.
 - **Local Python Connector Bridge (`bridge/`):**
-  - `server.py` + `extractors.py` + `sql_ast_lineage.py`: Local HTTP bridge (`127.0.0.1:8787`) for live metadata extraction from SSMS (`pyodbc`), Snowflake, Databricks SQL Warehouse REST API, and ADF REST API, using `sqlglot` for SQL AST column lineage.
+  - `server.py` + `extractors.py` + `sql_ast_lineage.py`: Local HTTP bridge (`http://localhost:8787`, with `Access-Control-Allow-Private-Network: true` for HTTPS/GitHub Pages → localhost requests) for live metadata extraction from **SSMS** (`pyodbc`), **Snowflake** (`snowflake-connector-python`, treating `schema='all'` as unfiltered), and **PostgreSQL** (`psycopg2`), using `sqlglot` for SQL AST column lineage (backend also retains Databricks & ADF extractors).
 
 ---
 
@@ -159,4 +159,4 @@ python -m unittest discover -s bridge -v
   - **On merge/push to `main`:** Builds and deploys `dist/` to `github-pages`.
 - **GitHub Pages Plan Constraint:** On a **Free** GitHub account, GitHub Pages requires the repository to be **Public** (switching to Private disables Pages; if you need a private repo at \$0 hosting, use Cloudflare Pages / Vercel / Netlify with `npm run build` → `dist`).
 - **PR Approval Ruleset on `main`:** If configuring a branch ruleset requiring 1 PR approval on `main` for a solo repo, include **Repository admin** in the **Bypass list** (GitHub prevents PR authors from approving their own PRs).
-- **Optional Cleanup:** The initial commit included `bridge/__pycache__/*.pyc` and `tsconfig.tsbuildinfo` because `.gitignore` currently only ignores `node_modules`, `dist`, `.DS_Store`, and `*.local`. You can add `__pycache__/`, `*.pyc`, and `*.tsbuildinfo` to `.gitignore` and run `git rm -r --cached bridge/__pycache__ tsconfig.tsbuildinfo` whenever convenient.
+- **Optional Cleanup:** Completed — `__pycache__/`, `*.pyc`, and `*.tsbuildinfo` are in `.gitignore`, and `bridge/__pycache__/*.pyc` and `tsconfig.tsbuildinfo` have been untracked from git.

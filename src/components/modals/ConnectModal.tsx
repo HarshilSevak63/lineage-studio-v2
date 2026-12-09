@@ -51,7 +51,6 @@ export function ConnectModal({ open, onClose }: ConnectModalProps) {
   // SQL Server (SSMS) fields
   const [ssmsServer, setSsmsServer] = useState('localhost');
   const [ssmsDatabase, setSsmsDatabase] = useState('');
-  const [ssmsSchema, setSsmsSchema] = useState('');
   const [ssmsAuth, setSsmsAuth] = useState<'trusted' | 'sql'>('trusted');
   const [ssmsUser, setSsmsUser] = useState('');
   const [ssmsPassword, setSsmsPassword] = useState('');
@@ -65,13 +64,11 @@ export function ConnectModal({ open, onClose }: ConnectModalProps) {
   const [sfRole, setSfRole] = useState('');
   const [sfWarehouse, setSfWarehouse] = useState('');
   const [sfDatabase, setSfDatabase] = useState('');
-  const [sfSchema, setSfSchema] = useState('');
 
   // PostgreSQL fields
   const [pgHost, setPgHost] = useState('localhost');
   const [pgPort, setPgPort] = useState('5432');
   const [pgDatabase, setPgDatabase] = useState('');
-  const [pgSchema, setPgSchema] = useState('');
   const [pgUser, setPgUser] = useState('postgres');
   const [pgPassword, setPgPassword] = useState('');
 
@@ -111,7 +108,7 @@ export function ConnectModal({ open, onClose }: ConnectModalProps) {
         platform: 'ssms',
         server: ssmsServer,
         database: ssmsDatabase,
-        schema: ssmsSchema,
+        schema: '',
         auth: ssmsAuth,
         username: ssmsUser,
         password: ssmsPassword,
@@ -128,7 +125,7 @@ export function ConnectModal({ open, onClose }: ConnectModalProps) {
         role: sfRole,
         warehouse: sfWarehouse,
         database: sfDatabase,
-        schema: sfSchema
+        schema: ''
       };
     }
     return {
@@ -136,7 +133,7 @@ export function ConnectModal({ open, onClose }: ConnectModalProps) {
       host: pgHost,
       port: Number(pgPort) || 5432,
       database: pgDatabase,
-      schema: pgSchema,
+      schema: '',
       user: pgUser,
       password: pgPassword
     };
@@ -463,15 +460,6 @@ export function ConnectModal({ open, onClose }: ConnectModalProps) {
                 />
               </div>
               <div>
-                <label className="mb-1 block font-medium text-[var(--text-secondary)]">Schema Filter (optional)</label>
-                <input
-                  value={ssmsSchema}
-                  onChange={e => setSsmsSchema(e.target.value)}
-                  placeholder="dbo (leave blank for all)"
-                  className="h-8 w-full rounded-lg border border-[var(--border-hairline)] bg-[var(--bg-canvas)] px-2.5 outline-none focus:border-[var(--accent)]"
-                />
-              </div>
-              <div>
                 <label className="mb-1 block font-medium text-[var(--text-secondary)]">Authentication</label>
                 <select
                   value={ssmsAuth}
@@ -565,15 +553,6 @@ export function ConnectModal({ open, onClose }: ConnectModalProps) {
                 />
               </div>
               <div>
-                <label className="mb-1 block font-medium text-[var(--text-secondary)]">Schema (optional)</label>
-                <input
-                  value={sfSchema}
-                  onChange={e => setSfSchema(e.target.value)}
-                  placeholder="PUBLIC"
-                  className="h-8 w-full rounded-lg border border-[var(--border-hairline)] bg-[var(--bg-canvas)] px-2.5 outline-none"
-                />
-              </div>
-              <div>
                 <label className="mb-1 block font-medium text-[var(--text-secondary)]">Warehouse</label>
                 <input
                   value={sfWarehouse}
@@ -620,15 +599,6 @@ export function ConnectModal({ open, onClose }: ConnectModalProps) {
                   value={pgDatabase}
                   onChange={e => setPgDatabase(e.target.value)}
                   placeholder="analytics"
-                  className="h-8 w-full rounded-lg border border-[var(--border-hairline)] bg-[var(--bg-canvas)] px-2.5 outline-none focus:border-[var(--accent)]"
-                />
-              </div>
-              <div>
-                <label className="mb-1 block font-medium text-[var(--text-secondary)]">Schema (optional)</label>
-                <input
-                  value={pgSchema}
-                  onChange={e => setPgSchema(e.target.value)}
-                  placeholder="public (leave blank for all)"
                   className="h-8 w-full rounded-lg border border-[var(--border-hairline)] bg-[var(--bg-canvas)] px-2.5 outline-none focus:border-[var(--accent)]"
                 />
               </div>
