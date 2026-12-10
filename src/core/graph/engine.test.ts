@@ -40,6 +40,21 @@ describe('Domain autoLayout, traversal, diff & exporters', () => {
     expect(m.byId.get('mkt_seg')?.x).toBe(m.byId.get('fct_orders')?.x);
   });
 
+  it('places downstream same-layer views in the next column with clear horizontal gap', () => {
+    const m = normalizeModel({
+      tables: [
+        { id: 'vw_base', name: 'vw_base', layer: 'final', materialization: 'VIEW', columns: ['id'] },
+        { id: 'vw_top', name: 'vw_top', layer: 'final', materialization: 'VIEW', columns: ['id'] }
+      ],
+      edges: [{ from: 'vw_base.id', to: 'vw_top.id' }]
+    });
+    autoLayout(m, true);
+    const base = m.byId.get('vw_base')!;
+    const top = m.byId.get('vw_top')!;
+    expect(top._rank).toBe((base._rank ?? 0) + 1);
+    expect(top.x! - base.x!).toBeGreaterThanOrEqual(400);
+  });
+
   it('places mart downstream of fct_orders left-to-right even without explicit rank hints', () => {
     const m = normalizeModel({
       tables: [

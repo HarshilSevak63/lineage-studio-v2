@@ -256,4 +256,23 @@ describe('Azure Data Factory (ADF) Parser & Cross-Platform End-to-End Merge', ()
       nullable: false
     });
   });
+
+  it('parses Snowflake CSV with view_sql (multiline) and pipe-separated upstream_ref edges', () => {
+    const sfCsv = [
+      'PLATFORM,SCHEMA_NAME,TABLE_NAME,TABLE_TYPE,COLUMN_NAME,DATA_TYPE,IS_NULLABLE,TAGS,DESCRIPTION,UPSTREAM_REF,VIEW_SQL',
+      'snowflake,RAW,ORDERS,BASE TABLE,ORDER_ID,NUMBER,NO,bronze,,,',
+      'snowflake,RAW,CUSTOMERS,BASE TABLE,CUSTOMER_ID,NUMBER,NO,bronze,,,',
+      'snowflake,MARTS,VW_ORDER_SUMMARY,VIEW,ORDER_ID,NUMBER,NO,gold,,RAW.ORDERS|RAW.CUSTOMERS,"SELECT\n  o.ORDER_ID,\n  c.CUSTOMER_ID\nFROM RAW.ORDERS o\nJOIN RAW.CUSTOMERS c ON o.ORDER_ID = c.CUSTOMER_ID"'
+    ].join('\n');
+
+    expect(looksLikeCatalogCsv(sfCsv)).toBe(true);
+    const model = normalizeModel(parseImportTextToRaw(sfCsv));
+    expect(model.tables).toHaveLength(3);
+    expect(
+      model.edges.some(e => e.fromNode === 'RAW.ORDERS' && e.toNode === 'MARTS.VW_ORDER_SUMMARY')
+    ).toBe(true);
+    expect(
+      model.edges.some(e => e.fromNode === 'RAW.CUSTOMERS' && e.toNode === 'MARTS.VW_ORDER_SUMMARY')
+    ).toBe(true);
+  });
 });

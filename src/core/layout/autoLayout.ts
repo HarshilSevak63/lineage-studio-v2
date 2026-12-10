@@ -33,10 +33,12 @@ export function autoLayout(
 
   const preds = new Map<string, Set<string>>(m.tables.map(t => [t.id, new Set()]));
   const succs = new Map<string, Set<string>>(m.tables.map(t => [t.id, new Set()]));
+  const solidPreds = new Map<string, Set<string>>(m.tables.map(t => [t.id, new Set()]));
   m.edges.forEach(e => {
     if (e.fromNode === e.toNode) return;
     preds.get(e.toNode)?.add(e.fromNode);
     succs.get(e.fromNode)?.add(e.toNode);
+    if (!e.dotted) solidPreds.get(e.toNode)?.add(e.fromNode);
   });
 
   const layerKeys = Object.keys(m.layers);
@@ -63,7 +65,8 @@ export function autoLayout(
       const pt = m.byId.get(pid);
       const pTier = getLayerTier(pt?.layer);
       const pRank = computeRank(pid);
-      if (tierFloor !== null && pTier !== null && pt?.layer === t?.layer && pTier >= tierFloor) {
+      const isViewChain = t?.materialization === 'VIEW' && solidPreds.get(id)?.has(pid);
+      if (!isViewChain && tierFloor !== null && pTier !== null && pt?.layer === t?.layer && pTier >= tierFloor) {
         r = Math.max(r, tierFloor);
       } else {
         r = Math.max(r, pRank + 1);
