@@ -1,5 +1,6 @@
 import { inferLayerFromName, inferPlatform, pickLayersForTables } from '../layers';
 import { buildExistingTableLookup } from './helpers';
+import { parseSqlToLineage } from './sqlParser';
 import type {
   ColumnInput,
   RawEdgeInput,
@@ -26,6 +27,8 @@ export interface StaticCatalogRow {
   description?: string;
   upstream_ref?: string;
   upstream?: string;
+  view_sql?: string;
+  view_definition?: string;
 }
 
 const KNOWN_HEADERS = new Set([
@@ -45,7 +48,9 @@ const KNOWN_HEADERS = new Set([
   'tags',
   'description',
   'upstream_ref',
-  'upstream'
+  'upstream',
+  'view_sql',
+  'view_definition'
 ]);
 
 function splitCsvLine(line: string, delim = ','): string[] {
@@ -127,11 +132,34 @@ export function isCatalogRowArray(obj: unknown): obj is StaticCatalogRow[] {
     (keys.includes('column_name') || keys.includes('column') || keys.includes('schema_name'));
 }
 
+function splitCsvRecords(text: string): string[] {
+  const records: string[] = [];
+  let cur = '';
+  let inQuotes = false;
+  for (let i = 0; i < text.length; i++) {
+    const ch = text[i];
+    if (ch === '"') {
+      if (inQuotes && text[i + 1] === '"') {
+        cur += '""';
+        i++;
+      } else {
+        inQuotes = !inQuotes;
+        cur += ch;
+      }
+    } else if (!inQuotes && (ch === '\r' || ch === '\n')) {
+      if (ch === '\r' && text[i + 1] === '\n') i++;
+      if (cur.trim().length > 0) records.push(cur);
+      cur = '';
+    } else {
+      cur += ch;
+    }
+  }
+  if (cur.trim().length > 0) records.push(cur);
+  return records;
+}
+
 export function parseCsvToCatalogRows(csvText: string): StaticCatalogRow[] {
-  const lines = String(csvText || '')
-    .trim()
-    .split(/\r?\n/)
-    .filter(l => l.trim().length > 0);
+  const lines = splitCsvRecords(String(csvText || '').trim());
   if (!lines.length) throw new Error('Catalog CSV is empty.');
   const delim = lines[0].includes('\t') ? '\t' : ',';
   const firstCols = splitCsvLine(lines[0], delim);
@@ -147,7 +175,7 @@ export function parseCsvToCatalogRows(csvText: string): StaticCatalogRow[] {
     // Support headerless exports (e.g., SSMS default grid copy/CSV without column headers)
     const isSnowflakeNoHeader = firstCols[0].toLowerCase() === 'snowflake';
     headers = isSnowflakeNoHeader
-      ? ['platform', 'schema_name', 'table_name', 'table_type', 'column_name', 'data_type', 'is_nullable', 'tags', 'description']
+      ? ['platform', 'schema_name', 'table_name', 'table_type', 'column_name', 'data_type', 'is_nullable', 'tags', 'description', 'upstream_ref', 'view_sql']
       : ['platform', 'schema_name', 'table_name', 'table_type', 'column_name', 'data_type', 'is_nullable', 'key_type', 'upstream_ref', 'tags', 'description'];
     startIdx = 0;
   }
@@ -177,6 +205,7 @@ export function parseCatalogRowsToLineage(
   const colSets = new Map<string, Set<string>>();
   const lookup = new Map<string, string>();
   const pendingUpstreams: Array<{ fromRef: string; toId: string; toCol: string }> = [];
+  const viewSqlByTable = new Map<string, string>();
 
   rows.forEach(rawRow => {
     // Normalize lowercase keys
@@ -239,7 +268,16 @@ export function parseCatalogRowsToLineage(
 
     const upRef = String(r.upstream_ref || r.upstream || '').trim();
     if (upRef) {
-      pendingUpstreams.push({ fromRef: upRef, toId: tid, toCol: colName });
+      upRef
+        .split(/[|;]+/)
+        .map(s => s.trim())
+        .filter(Boolean)
+        .forEach(ref => pendingUpstreams.push({ fromRef: ref, toId: tid, toCol: colName }));
+    }
+
+    const viewSql = String(r.view_sql || r.view_definition || '').trim();
+    if (viewSql && !viewSqlByTable.has(tid)) {
+      viewSqlByTable.set(tid, viewSql);
     }
   });
 
@@ -247,8 +285,37 @@ export function parseCatalogRowsToLineage(
     throw new Error('Could not find valid table/column rows in catalog extract.');
   }
 
+  const tables = Array.from(tableMap.values());
   const edges: RawEdgeInput[] = [];
   const seen = new Set<string>();
+  const viewLinkedPairs = new Set<string>();
+
+  if (viewSqlByTable.size > 0) {
+    const sqlChunks: string[] = [];
+    viewSqlByTable.forEach((vsql, tid) => {
+      const normalizedSql = /^\s*CREATE\b/i.test(vsql)
+        ? vsql
+        : `CREATE VIEW ${tid} AS\n${vsql};`;
+      sqlChunks.push(normalizedSql.endsWith(';') ? normalizedSql : `${normalizedSql};`);
+    });
+    try {
+      const combinedExisting = [...(existingTables || []), ...tables];
+      const sqlLineage = parseSqlToLineage(sqlChunks.join('\n\n'), combinedExisting);
+      (sqlLineage.edges || []).forEach(ed => {
+        const key = `${ed.from}->${ed.to}`;
+        if (!seen.has(key)) {
+          seen.add(key);
+          edges.push(ed);
+          const fromTbl = String(ed.from).split('.').slice(0, -1).join('.') || String(ed.from);
+          const toTbl = String(ed.to).split('.').slice(0, -1).join('.') || String(ed.to);
+          viewLinkedPairs.add(`${fromTbl.toLowerCase()}->${toTbl.toLowerCase()}`);
+        }
+      });
+    } catch {
+      // Fall back gracefully to upstream_ref table dependencies if view SQL fails to parse
+    }
+  }
+
   pendingUpstreams.forEach(pu => {
     // upRef can be schema.table.col OR table.col OR schema.table OR table
     const parts = pu.fromRef.split('.').map(s => s.trim()).filter(Boolean);
@@ -273,8 +340,11 @@ export function parseCatalogRowsToLineage(
     }
 
     if (srcId && srcId !== pu.toId) {
+      if (!srcCol && viewLinkedPairs.has(`${srcId.toLowerCase()}->${pu.toId.toLowerCase()}`)) {
+        return;
+      }
       const from = srcCol ? `${srcId}.${srcCol}` : srcId;
-      const to = pu.toCol ? `${pu.toId}.${pu.toCol}` : pu.toId;
+      const to = srcCol && pu.toCol ? `${pu.toId}.${pu.toCol}` : srcCol ? pu.toId : pu.toId;
       const key = `${from}->${to}`;
       if (!seen.has(key)) {
         seen.add(key);
@@ -283,7 +353,6 @@ export function parseCatalogRowsToLineage(
     }
   });
 
-  const tables = Array.from(tableMap.values());
   const firstPlat = tables[0]?.platform?.toUpperCase();
   return {
     title: firstPlat ? `${firstPlat} Catalog (${tables.length} objects)` : `Catalog Extract (${tables.length} objects)`,
@@ -335,7 +404,7 @@ LEFT JOIN sys.sql_expression_dependencies d ON d.referencing_id = OBJECT_ID(QUOT
 ORDER BY t.TABLE_SCHEMA, t.TABLE_NAME, c.ORDINAL_POSITION;`
   },
   snowflake: {
-    title: 'Snowflake Catalog + Tags Query',
+    title: 'Snowflake Catalog, Dependencies & Views Query',
     subtitle: 'Run in Snowsight and download CSV/JSON, then paste or drop into Lineage Studio',
     sql: `SELECT
   'snowflake' AS platform,
@@ -346,10 +415,18 @@ ORDER BY t.TABLE_SCHEMA, t.TABLE_NAME, c.ORDINAL_POSITION;`
   c.DATA_TYPE AS data_type,
   c.IS_NULLABLE AS is_nullable,
   COALESCE(LISTAGG(DISTINCT tr.TAG_NAME || ':' || tr.TAG_VALUE, '|'), '') AS tags,
-  COALESCE(c.COMMENT, t.COMMENT, '') AS description
+  COALESCE(c.COMMENT, t.COMMENT, '') AS description,
+  COALESCE(LISTAGG(DISTINCT od.REFERENCED_SCHEMA || '.' || od.REFERENCED_OBJECT_NAME, '|'), '') AS upstream_ref,
+  COALESCE(MAX(v.VIEW_DEFINITION), '') AS view_sql
 FROM INFORMATION_SCHEMA.TABLES t
 JOIN INFORMATION_SCHEMA.COLUMNS c
   ON t.TABLE_SCHEMA = c.TABLE_SCHEMA AND t.TABLE_NAME = c.TABLE_NAME
+LEFT JOIN INFORMATION_SCHEMA.VIEWS v
+  ON v.TABLE_SCHEMA = t.TABLE_SCHEMA AND v.TABLE_NAME = t.TABLE_NAME
+LEFT JOIN SNOWFLAKE.ACCOUNT_USAGE.OBJECT_DEPENDENCIES od
+  ON od.REFERENCING_DATABASE = CURRENT_DATABASE()
+  AND od.REFERENCING_SCHEMA = t.TABLE_SCHEMA
+  AND od.REFERENCING_OBJECT_NAME = t.TABLE_NAME
 LEFT JOIN SNOWFLAKE.ACCOUNT_USAGE.TAG_REFERENCES tr
   ON tr.OBJECT_SCHEMA = t.TABLE_SCHEMA AND tr.OBJECT_NAME = t.TABLE_NAME AND tr.DOMAIN = 'TABLE'
 WHERE t.TABLE_SCHEMA != 'INFORMATION_SCHEMA'
