@@ -82,6 +82,7 @@ function LineageCanvasInner({ onOpenAddTable }: LineageCanvasInnerProps) {
   const toggleLayerHidden = useLineageStore(s => s.toggleLayerHidden);
   const showAllLayers = useLineageStore(s => s.showAllLayers);
   const showAllNodes = useLineageStore(s => s.showAllNodes);
+  const setSearchQuery = useLineageStore(s => s.setSearchQuery);
   const setMaxHops = useLineageStore(s => s.setMaxHops);
   const setEditMode = useLineageStore(s => s.setEditMode);
   const exitDiffMode = useLineageStore(s => s.exitDiffMode);
@@ -506,6 +507,7 @@ function LineageCanvasInner({ onOpenAddTable }: LineageCanvasInnerProps) {
                   onClick={() => {
                     showAllLayers();
                     showAllNodes();
+                    setSearchQuery('');
                     clearSelection();
                   }}
                   className="inline-flex h-6 items-center gap-1 rounded-md border border-[var(--border-hairline)] bg-[var(--bg-surface)] px-2 text-[11px] hover:border-[var(--border-strong)]"

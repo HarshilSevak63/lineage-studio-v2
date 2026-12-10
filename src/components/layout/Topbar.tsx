@@ -234,6 +234,7 @@ export function Topbar({ onOpenImport, onOpenConnect, onOpenMermaid }: TopbarPro
           type="button"
           id="btn-show-all"
           onClick={() => {
+            setSearchQuery('');
             clearSelection();
             requestFitView();
           }}
