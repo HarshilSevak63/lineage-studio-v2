@@ -105,22 +105,6 @@ function LineageCanvasInner({ onOpenAddTable }: LineageCanvasInnerProps) {
     return () => ro.disconnect();
   }, []);
 
-  const focusFlowKey =
-    hideUnrelated &&
-    (highlightState.mode === 'col' ||
-      highlightState.mode === 'node' ||
-      highlightState.mode === 'search')
-      ? `${highlightState.mode}:${highlightState.focusNode || ''}:${selectedCol ? `${selectedCol.nodeId}.${selectedCol.colName}` : ''}:${searchQuery.trim()}`
-      : 'full';
-
-  useEffect(() => {
-    if (!model.tables.length) return;
-    const raf = requestAnimationFrame(() => {
-      fitView({ padding: 0.14, duration: 220 });
-    });
-    return () => cancelAnimationFrame(raf);
-  }, [viewportFitNonce, progressiveEnabled, revealedMaxTier, focusFlowKey, model.tables.length, fitView]);
-
   const highlightState: HighlightState = useMemo(
     () =>
       computeHighlightState(model, {
@@ -133,6 +117,19 @@ function LineageCanvasInner({ onOpenAddTable }: LineageCanvasInnerProps) {
       }),
     [model, selectedCol, selectedNodeId, hoveredNodeId, searchQuery, hiddenLayers, maxHops]
   );
+
+  const focusFlowKey =
+    hideUnrelated && (selectedCol || selectedNodeId || searchQuery.trim())
+      ? `${highlightState.mode}:${selectedNodeId || ''}:${selectedCol ? `${selectedCol.nodeId}.${selectedCol.colName}` : ''}:${searchQuery.trim()}`
+      : 'full';
+
+  useEffect(() => {
+    if (!model.tables.length) return;
+    const raf = requestAnimationFrame(() => {
+      fitView({ padding: 0.14, duration: 220 });
+    });
+    return () => cancelAnimationFrame(raf);
+  }, [viewportFitNonce, progressiveEnabled, revealedMaxTier, focusFlowKey, model.tables.length, fitView]);
 
   const degCounts = useMemo(() => {
     const degIn = new Map<string, number>();
