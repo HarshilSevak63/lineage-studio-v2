@@ -3,6 +3,7 @@ import {
   autoLayout,
   buildExportSvg,
   buildMermaidCode,
+  computeFocusedFlowPositions,
   computeHighlightState,
   computeModelDiff,
   decodeShareHash,
@@ -175,5 +176,15 @@ describe('Domain autoLayout, traversal, diff & exporters', () => {
     expect(hs.downKeys.has('rpt_tbl::headline')).toBe(true);
     expect(hs.upEdges.has(0)).toBe(true);
     expect(hs.downEdges.has(1)).toBe(true);
+
+    const visible = m.tables.filter(t => hs.nodes.has(t.id));
+    const focused = computeFocusedFlowPositions(visible, m.edges, hs);
+    const srcPos = focused.get('src_tbl')!;
+    const midPos = focused.get('mid_tbl')!;
+    const rptPos = focused.get('rpt_tbl')!;
+    expect(srcPos.x).toBeLessThan(midPos.x);
+    expect(midPos.x).toBeLessThan(rptPos.x);
+    expect(srcPos.y).toBe(midPos.y);
+    expect(midPos.y).toBe(rptPos.y);
   });
 });
