@@ -176,20 +176,95 @@ export function toHex6(color: string): string {
   return '#71717a';
 }
 
+export function parseColorRgb(color: string): [number, number, number] | null {
+  const s = String(color || '').trim();
+  const hexMatch = s.match(/^#([0-9a-fA-F]{3}|[0-9a-fA-F]{6})$/);
+  if (hexMatch) {
+    const h = hexMatch[1];
+    if (h.length === 3) {
+      return [parseInt(h[0] + h[0], 16), parseInt(h[1] + h[1], 16), parseInt(h[2] + h[2], 16)];
+    }
+    return [parseInt(h.slice(0, 2), 16), parseInt(h.slice(2, 4), 16), parseInt(h.slice(4, 6), 16)];
+  }
+  const rgbMatch = s.match(/^rgba?\(\s*(\d{1,3})\s*,\s*(\d{1,3})\s*,\s*(\d{1,3})/i);
+  if (rgbMatch) {
+    return [
+      Math.min(255, Number(rgbMatch[1])),
+      Math.min(255, Number(rgbMatch[2])),
+      Math.min(255, Number(rgbMatch[3]))
+    ];
+  }
+  return null;
+}
+
 export function mixHex(c1: string, c2: string, pct1: number): string {
-  const parse = (h: string): [number, number, number] | null => {
-    const s = String(h || '').trim().replace('#', '');
-    if (s.length === 3) {
-      return [parseInt(s[0] + s[0], 16), parseInt(s[1] + s[1], 16), parseInt(s[2] + s[2], 16)];
-    }
-    if (s.length === 6) {
-      return [parseInt(s.slice(0, 2), 16), parseInt(s.slice(2, 4), 16), parseInt(s.slice(4, 6), 16)];
-    }
-    return null;
-  };
-  const a = parse(c1);
-  const b = parse(c2);
+  const a = parseColorRgb(c1);
+  const b = parseColorRgb(c2);
   if (!a || !b) return c2;
   const t = pct1 / 100;
   return `rgb(${Math.round(a[0] * t + b[0] * (1 - t))},${Math.round(a[1] * t + b[1] * (1 - t))},${Math.round(a[2] * t + b[2] * (1 - t))})`;
+}
+
+export function getRelativeLuminance(color: string): number {
+  const rgb = parseColorRgb(color);
+  if (!rgb) return 0;
+  const toLinear = (c: number) => {
+    const v = c / 255;
+    return v <= 0.03928 ? v / 12.92 : Math.pow((v + 0.055) / 1.055, 2.4);
+  };
+  return 0.2126 * toLinear(rgb[0]) + 0.7152 * toLinear(rgb[1]) + 0.0722 * toLinear(rgb[2]);
+}
+
+export function getContrastRatio(fgColor: string, bgColor: string): number {
+  const l1 = getRelativeLuminance(fgColor);
+  const l2 = getRelativeLuminance(bgColor);
+  const lighter = Math.max(l1, l2);
+  const darker = Math.min(l1, l2);
+  return (lighter + 0.05) / (darker + 0.05);
+}
+
+export function getContrastFontColor(
+  bgColor: string,
+  lightText = '#f4f4f5',
+  darkText = '#09090b'
+): string {
+  return getContrastRatio(lightText, bgColor) >= getContrastRatio(darkText, bgColor)
+    ? lightText
+    : darkText;
+}
+
+export function ensureReadableColor(
+  fgColor: string,
+  bgColor: string,
+  minRatio = 4.5
+): string {
+  if (getContrastRatio(fgColor, bgColor) >= minRatio) return fgColor;
+  const target = getContrastFontColor(bgColor, '#ffffff', '#09090b');
+  for (let step = 15; step <= 100; step += 15) {
+    const candidate = mixHex(target, fgColor, step);
+    if (getContrastRatio(candidate, bgColor) >= minRatio) return candidate;
+  }
+  return target;
+}
+
+export interface CardContrastPalette {
+  isLightBg: boolean;
+  primary: string;
+  secondary: string;
+  muted: string;
+  accent: string;
+}
+
+export function getCardContrastPalette(
+  bgColor: string,
+  preferredAccent?: string
+): CardContrastPalette {
+  const isLightBg = getContrastRatio('#09090b', bgColor) > getContrastRatio('#f4f4f5', bgColor);
+  const primary = isLightBg ? '#09090b' : '#f4f4f5';
+  const secondary = ensureReadableColor(isLightBg ? '#3f3f46' : '#d4d4d8', bgColor, 4.5);
+  const muted = ensureReadableColor(isLightBg ? '#52525b' : '#a1a1aa', bgColor, 3.2);
+  const accent = preferredAccent
+    ? ensureReadableColor(preferredAccent, bgColor, 4.5)
+    : primary;
+  return { isLightBg, primary, secondary, muted, accent };
 }
