@@ -301,16 +301,14 @@ function LineageCanvasInner({ onOpenAddTable }: LineageCanvasInnerProps) {
     model.edges.forEach((ed, idx) => {
       if (!visibleNodeSet.has(ed.fromNode) || !visibleNodeSet.has(ed.toNode)) return;
       let traceState: 'muted' | 'up' | 'down' | 'unrelated' = 'muted';
-      if (highlightState.mode === 'node' || highlightState.mode === 'col') {
+      if (highlightState.mode === 'node' || highlightState.mode === 'col' || highlightState.mode === 'search') {
         if (highlightState.upEdges.has(idx)) traceState = 'up';
         else if (highlightState.downEdges.has(idx)) traceState = 'down';
         else traceState = 'unrelated';
-      } else if (highlightState.mode === 'search' || highlightState.mode === 'filter') {
+      } else if (highlightState.mode === 'filter') {
         traceState =
           highlightState.nodes.has(ed.fromNode) && highlightState.nodes.has(ed.toNode)
-            ? highlightState.mode === 'filter'
-              ? 'muted'
-              : 'down'
+            ? 'muted'
             : 'unrelated';
       }
       if (traceState === 'unrelated' && hideUnrelated) return;
