@@ -118,8 +118,10 @@ function LineageCanvasInner({ onOpenAddTable }: LineageCanvasInnerProps) {
     [model, selectedCol, selectedNodeId, hoveredNodeId, searchQuery, hiddenLayers, maxHops]
   );
 
+  const isExplicitFocus = Boolean(selectedCol || selectedNodeId || searchQuery.trim());
+
   const focusFlowKey =
-    hideUnrelated && (selectedCol || selectedNodeId || searchQuery.trim())
+    hideUnrelated && isExplicitFocus
       ? `${highlightState.mode}:${selectedNodeId || ''}:${selectedCol ? `${selectedCol.nodeId}.${selectedCol.colName}` : ''}:${searchQuery.trim()}`
       : 'full';
 
@@ -199,11 +201,12 @@ function LineageCanvasInner({ onOpenAddTable }: LineageCanvasInnerProps) {
         !hiddenNodes.has(t.id) &&
         !hiddenLayers.has(t.layer) &&
         (!progressiveEnabled || getTableEffectiveTier(t) <= revealedMaxTier) &&
-        !(hideUnrelated && highlightState.mode !== 'all' && !highlightState.nodes.has(t.id))
+        !(hideUnrelated && isExplicitFocus && highlightState.mode !== 'all' && !highlightState.nodes.has(t.id))
     );
 
     const useLinearFocusLayout =
       hideUnrelated &&
+      isExplicitFocus &&
       (highlightState.mode === 'col' ||
         highlightState.mode === 'node' ||
         highlightState.mode === 'search') &&
@@ -291,6 +294,7 @@ function LineageCanvasInner({ onOpenAddTable }: LineageCanvasInnerProps) {
     degCounts,
     diffState,
     lockedDrag,
+    isExplicitFocus,
     selectedNodeId,
     selectedCol,
     nodeColModes,
@@ -332,7 +336,7 @@ function LineageCanvasInner({ onOpenAddTable }: LineageCanvasInnerProps) {
             ? 'muted'
             : 'unrelated';
       }
-      if (traceState === 'unrelated' && hideUnrelated) return;
+      if (traceState === 'unrelated' && hideUnrelated && isExplicitFocus) return;
 
       const dk = `${ed.fromNode}.${ed.fromCol}->${ed.toNode}.${ed.toCol}`;
       let diffStatus: 'added' | 'removed' | null = null;
@@ -361,7 +365,7 @@ function LineageCanvasInner({ onOpenAddTable }: LineageCanvasInnerProps) {
       });
     });
     return out;
-  }, [model.edges, visibleNodeSet, highlightState, hideUnrelated, diffState, selectedEdgeIdx]);
+  }, [model.edges, visibleNodeSet, highlightState, hideUnrelated, isExplicitFocus, diffState, selectedEdgeIdx]);
 
   const onConnect = useCallback(
     (conn: Connection) => {

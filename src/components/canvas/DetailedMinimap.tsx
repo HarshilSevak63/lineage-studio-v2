@@ -28,6 +28,9 @@ export function DetailedMinimap({ highlightState, containerSize }: DetailedMinim
   const hiddenLayers = useLineageStore(s => s.hiddenLayers);
   const hiddenNodes = useLineageStore(s => s.hiddenNodes);
   const hideUnrelated = useLineageStore(s => s.hideUnrelated);
+  const selectedNodeId = useLineageStore(s => s.selectedNodeId);
+  const selectedCol = useLineageStore(s => s.selectedCol);
+  const searchQuery = useLineageStore(s => s.searchQuery);
   const collapsed = useLineageStore(s => s.minimapCollapsed);
   const nodeColModes = useLineageStore(s => s.nodeColModes);
   const setCollapsed = useLineageStore(s => s.setMinimapCollapsed);
@@ -63,16 +66,19 @@ export function DetailedMinimap({ highlightState, containerSize }: DetailedMinim
     ctx.fillStyle = bg;
     ctx.fillRect(0, 0, cssW, cssH);
 
+    const isExplicitFocus = Boolean(selectedCol || selectedNodeId || searchQuery.trim());
+
     const visibleTables = model.tables.filter(
       t =>
         !hiddenNodes.has(t.id) &&
         !hiddenLayers.has(t.layer) &&
-        !(hideUnrelated && highlightState.mode !== 'all' && !highlightState.nodes.has(t.id))
+        !(hideUnrelated && isExplicitFocus && highlightState.mode !== 'all' && !highlightState.nodes.has(t.id))
     );
     if (!visibleTables.length) return;
 
     const useLinearFocusLayout =
       hideUnrelated &&
+      isExplicitFocus &&
       (highlightState.mode === 'col' ||
         highlightState.mode === 'node' ||
         highlightState.mode === 'search') &&
@@ -230,7 +236,7 @@ export function DetailedMinimap({ highlightState, containerSize }: DetailedMinim
       ctx.lineWidth = 1.4;
       ctx.strokeRect(mx, my, mw, mh);
     }
-  }, [model, diffState, theme, hiddenLayers, hiddenNodes, hideUnrelated, highlightState, viewport, containerSize, collapsed, nodeColModes]);
+  }, [model, diffState, theme, hiddenLayers, hiddenNodes, hideUnrelated, selectedNodeId, selectedCol, searchQuery, highlightState, viewport, containerSize, collapsed, nodeColModes]);
 
   const panToClientPoint = (clientX: number, clientY: number) => {
     const canvas = canvasRef.current;
