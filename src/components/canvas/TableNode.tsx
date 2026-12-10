@@ -11,7 +11,10 @@ import {
   X
 } from 'lucide-react';
 import {
+  ensureReadableColor,
+  getCardContrastPalette,
   getKeyColumns,
+  mixHex,
   NODE_W,
   PLATFORM_META,
   type ColumnViewMode,
@@ -62,6 +65,7 @@ export const TableNodeCard = memo(function TableNodeCard({ data }: NodeProps<Tab
     downCollapsed
   } = data;
 
+  const theme = useLineageStore(s => s.theme);
   const editMode = useLineageStore(s => s.editMode);
   const lockedDrag = useLineageStore(s => s.lockedDrag);
   const searchQuery = useLineageStore(s => s.searchQuery);
@@ -174,10 +178,32 @@ export const TableNodeCard = memo(function TableNodeCard({ data }: NodeProps<Tab
   const platformMeta = table.platform ? PLATFORM_META[table.platform] : undefined;
   const accentColor = platformMeta?.color || layerColor;
 
+  const { cardBg, headerBg, cardPalette, headerPalette, platformBadgeBg, platformBadgeText } =
+    useMemo(() => {
+      const baseSurface = theme === 'dark' ? '#111114' : '#ffffff';
+      const baseElevated = theme === 'dark' ? '#18181b' : '#faf8f4';
+      const cBg = mixHex(layerColor, baseSurface, 5);
+      const hBg = mixHex(layerColor, baseElevated, 14);
+      const themeAccent = theme === 'dark' ? '#34d399' : '#047857';
+      const cPal = getCardContrastPalette(cBg, themeAccent);
+      const hPal = getCardContrastPalette(hBg, themeAccent);
+      const pBg = platformMeta ? mixHex(platformMeta.color, baseSurface, 18) : '';
+      const pTxt = platformMeta ? ensureReadableColor(platformMeta.color, pBg, 4.5) : '';
+      return {
+        cardBg: cBg,
+        headerBg: hBg,
+        cardPalette: cPal,
+        headerPalette: hPal,
+        platformBadgeBg: pBg,
+        platformBadgeText: pTxt
+      };
+    }, [theme, layerColor, platformMeta]);
+
   const cardStyle: CSSProperties = {
     width: NODE_W,
     ['--layer-color' as string]: layerColor,
-    background: 'var(--bg-surface)',
+    background: cardBg,
+    color: cardPalette.primary,
     borderColor: isFocus
       ? 'var(--trace-up)'
       : isRelated
@@ -367,7 +393,8 @@ export const TableNodeCard = memo(function TableNodeCard({ data }: NodeProps<Tab
           lockedDrag ? 'cursor-pointer' : 'custom-drag-handle cursor-grab active:cursor-grabbing'
         }`}
         style={{
-          background: `color-mix(in srgb, ${layerColor} 9%, var(--bg-elevated))`
+          background: headerBg,
+          color: headerPalette.primary
         }}
         onClick={e => {
           e.stopPropagation();
@@ -377,15 +404,18 @@ export const TableNodeCard = memo(function TableNodeCard({ data }: NodeProps<Tab
         {/* Top micro row: Asset type + Platform chip + Edit delete */}
         <div className="flex items-center justify-between gap-2">
           <div className="flex min-w-0 items-center gap-1.5">
-            <span className="truncate font-[var(--font-mono)] text-[9.5px] font-semibold uppercase tracking-wider text-[var(--text-muted)]">
+            <span
+              className="truncate font-[var(--font-mono)] text-[9.5px] font-semibold uppercase tracking-wider"
+              style={{ color: headerPalette.muted }}
+            >
               {assetTypeLabel}
             </span>
             {platformMeta && (
               <span
                 className="rounded px-1 py-px font-[var(--font-mono)] text-[8.5px] font-bold uppercase tracking-wider"
                 style={{
-                  background: `color-mix(in srgb, ${platformMeta.color} 16%, var(--bg-surface))`,
-                  color: platformMeta.color
+                  background: platformBadgeBg,
+                  color: platformBadgeText
                 }}
               >
                 {platformMeta.label}
@@ -413,7 +443,7 @@ export const TableNodeCard = memo(function TableNodeCard({ data }: NodeProps<Tab
             className="grid h-4 w-4 shrink-0 place-items-center rounded"
             style={{
               background: `color-mix(in srgb, ${accentColor} 16%, transparent)`,
-              color: accentColor
+              color: ensureReadableColor(accentColor, headerBg, 4.5)
             }}
           >
             <Database className="h-3 w-3" />
@@ -424,7 +454,8 @@ export const TableNodeCard = memo(function TableNodeCard({ data }: NodeProps<Tab
               e.stopPropagation();
               setPinnedTooltipNode(pinned ? null : table.id);
             }}
-            className="nodrag min-w-0 truncate text-left text-[13px] font-bold tracking-tight text-[var(--accent-text)] hover:underline"
+            className="nodrag min-w-0 truncate text-left text-[13px] font-bold tracking-tight hover:underline"
+            style={{ color: headerPalette.accent }}
             title="Click for table meaning"
           >
             {table.name}
@@ -435,15 +466,19 @@ export const TableNodeCard = memo(function TableNodeCard({ data }: NodeProps<Tab
               e.stopPropagation();
               setPinnedTooltipNode(pinned ? null : table.id);
             }}
-            className="nodrag shrink-0 rounded-full p-0.5 text-emerald-500 hover:bg-[var(--bg-surface)]"
+            className="nodrag shrink-0 rounded-full p-0.5 hover:bg-[var(--bg-surface)]"
+            style={{ color: table.meaning ? headerPalette.accent : headerPalette.muted }}
             title="Table description & metadata"
           >
-            {table.meaning ? <BadgeCheck className="h-3.5 w-3.5" /> : <Info className="h-3 w-3 text-[var(--text-muted)]" />}
+            {table.meaning ? <BadgeCheck className="h-3.5 w-3.5" /> : <Info className="h-3 w-3" />}
           </button>
         </div>
 
         {/* Subtitle path & optional tags */}
-        <div className="mt-0.5 truncate pl-[22px] text-[10.5px] text-[var(--text-muted)]">
+        <div
+          className="mt-0.5 truncate pl-[22px] text-[10.5px]"
+          style={{ color: headerPalette.muted }}
+        >
           {subtitlePath}
         </div>
         {table.tags?.length > 0 && (
@@ -451,7 +486,8 @@ export const TableNodeCard = memo(function TableNodeCard({ data }: NodeProps<Tab
             {table.tags.slice(0, 2).map(tag => (
               <span
                 key={tag}
-                className="rounded border border-[var(--border-hairline)] bg-[var(--bg-surface)] px-1 py-px font-[var(--font-mono)] text-[8.5px] text-[var(--text-secondary)]"
+                className="rounded border border-[var(--border-hairline)] bg-[var(--bg-surface)] px-1 py-px font-[var(--font-mono)] text-[8.5px]"
+                style={{ color: cardPalette.secondary }}
               >
                 #{tag}
               </span>
@@ -475,7 +511,7 @@ export const TableNodeCard = memo(function TableNodeCard({ data }: NodeProps<Tab
             const isExtraRevealed = extraRevealedSet.has(col.name);
 
             let rowTone =
-              'border-transparent text-[var(--text-primary)] hover:bg-[var(--bg-elevated)] hover:border-[var(--border-hairline)]';
+              'border-transparent hover:bg-[var(--bg-elevated)] hover:border-[var(--border-hairline)]';
             if (isSel) {
               rowTone =
                 'bg-[var(--accent)] border-[var(--accent)] text-white font-semibold shadow-sm';
@@ -494,9 +530,12 @@ export const TableNodeCard = memo(function TableNodeCard({ data }: NodeProps<Tab
                 ? `${ins ? `←${ins}` : ''}${ins && outs ? ' ' : ''}${outs ? `${outs}→` : ''}`
                 : '';
 
+            const useCardRowText = !isSel && !isUp && !isDown;
+
             return (
               <div
                 key={col.name}
+                style={useCardRowText ? { color: cardPalette.primary } : undefined}
                 className={`nodrag group relative flex items-center justify-between gap-1.5 rounded-md border px-2 py-1 text-[11px] transition ${rowTone} ${
                   isExtraRevealed ? 'border-dashed' : ''
                 } cursor-pointer`}
@@ -530,8 +569,9 @@ export const TableNodeCard = memo(function TableNodeCard({ data }: NodeProps<Tab
                 <span className="flex shrink-0 items-center gap-1">
                   {col.dataType && (
                     <span
+                      style={isSel ? undefined : { color: cardPalette.muted }}
                       className={`max-w-[74px] truncate font-[var(--font-mono)] text-[9px] ${
-                        isSel ? 'text-white/80' : 'text-[var(--text-muted)]'
+                        isSel ? 'text-white/80' : ''
                       }`}
                       title={col.dataType}
                     >
@@ -624,7 +664,10 @@ export const TableNodeCard = memo(function TableNodeCard({ data }: NodeProps<Tab
 
       {/* Card Footer: 3-stage disclosure ("view columns v" -> PK/FK -> "+N more columns v" -> "hide columns ^") */}
       {showFooter && (
-        <div className="relative flex items-center justify-between gap-2 rounded-b-[11px] border-t border-[var(--border-hairline)] bg-[var(--bg-surface)] px-3 py-1.5 text-[11px]">
+        <div
+          className="relative flex items-center justify-between gap-2 rounded-b-[11px] border-t border-[var(--border-hairline)] px-3 py-1.5 text-[11px]"
+          style={{ background: cardBg, color: cardPalette.primary }}
+        >
           {colMode !== 'collapsed' && renderHiddenHandles()}
 
           {colMode === 'collapsed' && (
@@ -634,13 +677,14 @@ export const TableNodeCard = memo(function TableNodeCard({ data }: NodeProps<Tab
                 e.stopPropagation();
                 advanceNodeColMode(table.id);
               }}
-              className="nodrag flex w-full items-center justify-between font-medium text-[var(--accent-text)] hover:underline"
+              className="nodrag flex w-full items-center justify-between font-medium hover:underline"
+              style={{ color: cardPalette.accent }}
             >
               <span className="inline-flex items-center gap-1">
                 <span>view columns</span>
                 <ChevronDown className="h-3.5 w-3.5" />
               </span>
-              <span className="font-[var(--font-mono)] text-[10px] text-[var(--text-muted)]">
+              <span className="font-[var(--font-mono)] text-[10px]" style={{ color: cardPalette.muted }}>
                 {hasKeys ? `${keyCols.length} keys · ${table.cols.length}` : `${table.cols.length}`}
               </span>
             </button>
@@ -655,13 +699,14 @@ export const TableNodeCard = memo(function TableNodeCard({ data }: NodeProps<Tab
                     e.stopPropagation();
                     advanceNodeColMode(table.id);
                   }}
-                  className="nodrag inline-flex items-center gap-1 font-medium text-[var(--accent-text)] hover:underline"
+                  className="nodrag inline-flex items-center gap-1 font-medium hover:underline"
+                  style={{ color: cardPalette.accent }}
                 >
                   <span>+{hiddenCols.length} more columns</span>
                   <ChevronDown className="h-3.5 w-3.5" />
                 </button>
               ) : (
-                <span className="font-[var(--font-mono)] text-[10px] text-[var(--text-muted)]">
+                <span className="font-[var(--font-mono)] text-[10px]" style={{ color: cardPalette.muted }}>
                   PK / FK columns
                 </span>
               )}
@@ -671,7 +716,8 @@ export const TableNodeCard = memo(function TableNodeCard({ data }: NodeProps<Tab
                   e.stopPropagation();
                   collapseNodeCols(table.id);
                 }}
-                className="nodrag inline-flex items-center gap-0.5 text-[10.5px] text-[var(--text-muted)] hover:text-[var(--text-primary)]"
+                className="nodrag inline-flex items-center gap-0.5 text-[10.5px] hover:opacity-80"
+                style={{ color: cardPalette.muted }}
               >
                 <span>hide</span>
                 <ChevronUp className="h-3 w-3" />
@@ -686,13 +732,14 @@ export const TableNodeCard = memo(function TableNodeCard({ data }: NodeProps<Tab
                 e.stopPropagation();
                 collapseNodeCols(table.id);
               }}
-              className="nodrag flex w-full items-center justify-between font-medium text-[var(--accent-text)] hover:underline"
+              className="nodrag flex w-full items-center justify-between font-medium hover:underline"
+              style={{ color: cardPalette.accent }}
             >
               <span className="inline-flex items-center gap-1">
                 <span>hide columns</span>
                 <ChevronUp className="h-3.5 w-3.5" />
               </span>
-              <span className="font-[var(--font-mono)] text-[10px] text-[var(--text-muted)]">
+              <span className="font-[var(--font-mono)] text-[10px]" style={{ color: cardPalette.muted }}>
                 {table.cols.length} shown
               </span>
             </button>
