@@ -208,33 +208,68 @@ export function computeHighlightState(
 
   const q = searchQuery.trim().toLowerCase();
   if (q) {
-    const matched = new Set<string>();
+    const matchedNodes = new Set<string>();
     const activeCols = new Set<string>();
+    const upKeys = new Set<string>();
+    const downKeys = new Set<string>();
+    const upEdges = new Set<number>();
+    const downEdges = new Set<number>();
+    const matchedTableIds: string[] = [];
+    const matchedColPairs: Array<{ nodeId: string; colName: string }> = [];
+
     model.tables.forEach(t => {
       if (hiddenLayers.has(t.layer)) return;
       const tblMatch =
         t.name.toLowerCase().includes(q) ||
         t.schema.toLowerCase().includes(q) ||
         t.meaning.toLowerCase().includes(q);
-      if (tblMatch) matched.add(t.id);
+      if (tblMatch) {
+        matchedNodes.add(t.id);
+        matchedTableIds.push(t.id);
+      }
       t.cols.forEach(c => {
         if (c.name.toLowerCase().includes(q) || c.note.toLowerCase().includes(q)) {
-          matched.add(t.id);
+          matchedNodes.add(t.id);
           activeCols.add(`${t.id}::${c.name}`);
+          matchedColPairs.push({ nodeId: t.id, colName: c.name });
         }
       });
     });
+
+    matchedColPairs.forEach(({ nodeId, colName }) => {
+      const g = getColGraph(model, nodeId, colName, maxHops, hiddenLayers);
+      g.nodes.forEach(id => matchedNodes.add(id));
+      g.upKeys.forEach(k => {
+        upKeys.add(k);
+        activeCols.add(k);
+      });
+      g.downKeys.forEach(k => {
+        downKeys.add(k);
+        activeCols.add(k);
+      });
+      g.upEdges.forEach(idx => upEdges.add(idx));
+      g.downEdges.forEach(idx => downEdges.add(idx));
+    });
+
+    matchedTableIds.forEach(id => {
+      const g = getNodeGraph(model, id, maxHops, hiddenLayers);
+      g.nodes.forEach(nid => matchedNodes.add(nid));
+      g.upEdges.forEach(idx => upEdges.add(idx));
+      g.downEdges.forEach(idx => downEdges.add(idx));
+      g.activeCols.forEach(k => activeCols.add(k));
+    });
+
     return {
       mode: 'search',
-      nodes: matched,
+      nodes: filterVisible(matchedNodes),
       upNodes: new Set(),
       downNodes: new Set(),
-      upEdges: new Set(),
-      downEdges: new Set(),
-      upKeys: new Set(),
-      downKeys: new Set(),
+      upEdges,
+      downEdges,
+      upKeys,
+      downKeys,
       activeCols,
-      focusNode: null
+      focusNode: matchedTableIds.length === 1 && matchedColPairs.length === 0 ? matchedTableIds[0] : null
     };
   }
 

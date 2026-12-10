@@ -131,7 +131,7 @@ export function buildExportSvg(
   model.edges.forEach((ed, idx) => {
     if (!visSet.has(ed.fromNode) || !visSet.has(ed.toNode)) return;
     let state = 'muted';
-    if (hs.mode === 'node' || hs.mode === 'col') {
+    if (hs.mode === 'node' || hs.mode === 'col' || hs.mode === 'search') {
       if (hs.upEdges.has(idx)) state = 'up';
       else if (hs.downEdges.has(idx)) state = 'down';
       else state = 'unrelated';

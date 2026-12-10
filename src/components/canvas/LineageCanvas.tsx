@@ -24,6 +24,7 @@ import {
   X
 } from 'lucide-react';
 import {
+  computeFocusedFlowPositions,
   computeHighlightState,
   getTableEffectiveTier,
   type HighlightState
@@ -82,6 +83,7 @@ function LineageCanvasInner({ onOpenAddTable }: LineageCanvasInnerProps) {
   const toggleLayerHidden = useLineageStore(s => s.toggleLayerHidden);
   const showAllLayers = useLineageStore(s => s.showAllLayers);
   const showAllNodes = useLineageStore(s => s.showAllNodes);
+  const setSearchQuery = useLineageStore(s => s.setSearchQuery);
   const setMaxHops = useLineageStore(s => s.setMaxHops);
   const setEditMode = useLineageStore(s => s.setEditMode);
   const exitDiffMode = useLineageStore(s => s.exitDiffMode);
@@ -103,13 +105,21 @@ function LineageCanvasInner({ onOpenAddTable }: LineageCanvasInnerProps) {
     return () => ro.disconnect();
   }, []);
 
+  const focusFlowKey =
+    hideUnrelated &&
+    (highlightState.mode === 'col' ||
+      highlightState.mode === 'node' ||
+      highlightState.mode === 'search')
+      ? `${highlightState.mode}:${highlightState.focusNode || ''}:${selectedCol ? `${selectedCol.nodeId}.${selectedCol.colName}` : ''}:${searchQuery.trim()}`
+      : 'full';
+
   useEffect(() => {
     if (!model.tables.length) return;
     const raf = requestAnimationFrame(() => {
       fitView({ padding: 0.14, duration: 220 });
     });
     return () => cancelAnimationFrame(raf);
-  }, [viewportFitNonce, progressiveEnabled, revealedMaxTier, model.tables.length, fitView]);
+  }, [viewportFitNonce, progressiveEnabled, revealedMaxTier, focusFlowKey, model.tables.length, fitView]);
 
   const highlightState: HighlightState = useMemo(
     () =>
@@ -187,15 +197,27 @@ function LineageCanvasInner({ onOpenAddTable }: LineageCanvasInnerProps) {
       return false;
     };
 
-    return model.tables
-      .filter(
-        t =>
-          !hiddenNodes.has(t.id) &&
-          !hiddenLayers.has(t.layer) &&
-          (!progressiveEnabled || getTableEffectiveTier(t) <= revealedMaxTier) &&
-          !(hideUnrelated && highlightState.mode !== 'all' && !highlightState.nodes.has(t.id))
-      )
-      .map((t, i) => {
+    const visibleTables = model.tables.filter(
+      t =>
+        !hiddenNodes.has(t.id) &&
+        !hiddenLayers.has(t.layer) &&
+        (!progressiveEnabled || getTableEffectiveTier(t) <= revealedMaxTier) &&
+        !(hideUnrelated && highlightState.mode !== 'all' && !highlightState.nodes.has(t.id))
+    );
+
+    const useLinearFocusLayout =
+      hideUnrelated &&
+      (highlightState.mode === 'col' ||
+        highlightState.mode === 'node' ||
+        highlightState.mode === 'search') &&
+      visibleTables.length > 0 &&
+      visibleTables.length < model.tables.length;
+
+    const focusedPos = useLinearFocusLayout
+      ? computeFocusedFlowPositions(visibleTables, model.edges, highlightState, nodeColModes)
+      : null;
+
+    return visibleTables.map((t, i) => {
         const layer = model.layers[t.layer] || { label: t.layer, color: '#71717a' };
         let focusState: 'normal' | 'focus' | 'related' | 'dimmed' = 'normal';
         if (highlightState.mode !== 'all' && highlightState.mode !== 'filter') {
@@ -232,11 +254,12 @@ function LineageCanvasInner({ onOpenAddTable }: LineageCanvasInnerProps) {
 
         const upIds = neighborsByNode.up.get(t.id) || [];
         const downIds = neighborsByNode.down.get(t.id) || [];
+        const overridePos = focusedPos?.get(t.id);
 
         return {
           id: t.id,
           type: 'tableNode',
-          position: { x: t.x ?? 40 + (i % 4) * 320, y: t.y ?? 40 },
+          position: overridePos || { x: t.x ?? 40 + (i % 4) * 320, y: t.y ?? 40 },
           draggable: !lockedDrag,
           dragHandle: '.custom-drag-handle',
           selected: selectedNodeId === t.id,
@@ -273,6 +296,7 @@ function LineageCanvasInner({ onOpenAddTable }: LineageCanvasInnerProps) {
     lockedDrag,
     selectedNodeId,
     selectedCol,
+    nodeColModes,
     progressiveEnabled,
     revealedMaxTier,
     neighborsByNode
@@ -301,16 +325,14 @@ function LineageCanvasInner({ onOpenAddTable }: LineageCanvasInnerProps) {
     model.edges.forEach((ed, idx) => {
       if (!visibleNodeSet.has(ed.fromNode) || !visibleNodeSet.has(ed.toNode)) return;
       let traceState: 'muted' | 'up' | 'down' | 'unrelated' = 'muted';
-      if (highlightState.mode === 'node' || highlightState.mode === 'col') {
+      if (highlightState.mode === 'node' || highlightState.mode === 'col' || highlightState.mode === 'search') {
         if (highlightState.upEdges.has(idx)) traceState = 'up';
         else if (highlightState.downEdges.has(idx)) traceState = 'down';
         else traceState = 'unrelated';
-      } else if (highlightState.mode === 'search' || highlightState.mode === 'filter') {
+      } else if (highlightState.mode === 'filter') {
         traceState =
           highlightState.nodes.has(ed.fromNode) && highlightState.nodes.has(ed.toNode)
-            ? highlightState.mode === 'filter'
-              ? 'muted'
-              : 'down'
+            ? 'muted'
             : 'unrelated';
       }
       if (traceState === 'unrelated' && hideUnrelated) return;
@@ -508,6 +530,7 @@ function LineageCanvasInner({ onOpenAddTable }: LineageCanvasInnerProps) {
                   onClick={() => {
                     showAllLayers();
                     showAllNodes();
+                    setSearchQuery('');
                     clearSelection();
                   }}
                   className="inline-flex h-6 items-center gap-1 rounded-md border border-[var(--border-hairline)] bg-[var(--bg-surface)] px-2 text-[11px] hover:border-[var(--border-strong)]"

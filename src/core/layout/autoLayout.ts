@@ -1,5 +1,5 @@
 import { COL_GAP, getLayerTier, ROW_GAP } from '../layers';
-import type { ColumnViewMode, LineageModel, TableNode } from '../types';
+import type { ColumnViewMode, HighlightState, LineageEdge, LineageModel, TableNode } from '../types';
 
 export function getKeyColumns<T extends { isPk?: boolean; isFk?: boolean }>(cols: T[]): T[] {
   return cols.filter(c => c.isPk || c.isFk);
@@ -134,4 +134,116 @@ export function autoLayout(
       y += estimateNodeHeight(t, mode) + ROW_GAP;
     });
   });
+}
+
+/**
+ * Compute a compact, vertically-centered left-to-right flow layout for an isolated
+ * focus/search lineage subgraph without mutating the full diagram's saved coordinates.
+ */
+export function computeFocusedFlowPositions(
+  visibleTables: TableNode[],
+  edges: LineageEdge[],
+  highlightState: HighlightState,
+  colModes?: Record<string, ColumnViewMode>
+): Map<string, { x: number; y: number }> {
+  const pos = new Map<string, { x: number; y: number }>();
+  if (!visibleTables.length) return pos;
+
+  const visibleIds = new Set(visibleTables.map(t => t.id));
+  const preds = new Map<string, Set<string>>(visibleTables.map(t => [t.id, new Set()]));
+  const hasActiveEdgeFilter =
+    highlightState.upEdges.size > 0 || highlightState.downEdges.size > 0;
+
+  edges.forEach((ed, idx) => {
+    if (ed.fromNode === ed.toNode) return;
+    if (!visibleIds.has(ed.fromNode) || !visibleIds.has(ed.toNode)) return;
+    if (
+      hasActiveEdgeFilter &&
+      !highlightState.upEdges.has(idx) &&
+      !highlightState.downEdges.has(idx)
+    ) {
+      return;
+    }
+    preds.get(ed.toNode)?.add(ed.fromNode);
+  });
+
+  const memo = new Map<string, number>();
+  const visiting = new Set<string>();
+
+  function getRank(id: string): number {
+    if (memo.has(id)) return memo.get(id)!;
+    if (visiting.has(id)) return 0;
+    visiting.add(id);
+    let r = 0;
+    preds.get(id)?.forEach(pid => {
+      r = Math.max(r, getRank(pid) + 1);
+    });
+    visiting.delete(id);
+    memo.set(id, r);
+    return r;
+  }
+
+  const byRank = new Map<number, TableNode[]>();
+  visibleTables.forEach(t => {
+    const r = getRank(t.id);
+    if (!byRank.has(r)) byRank.set(r, []);
+    byRank.get(r)!.push(t);
+  });
+
+  const sortedRanks = Array.from(byRank.keys()).sort((a, b) => a - b);
+  sortedRanks.forEach((r, rIdx) => {
+    const list = byRank.get(r)!;
+    if (rIdx === 0) {
+      list.sort((a, b) => (a.y ?? 0) - (b.y ?? 0) || a.name.localeCompare(b.name));
+      return;
+    }
+    const prevPos = new Map(byRank.get(sortedRanks[rIdx - 1])!.map((n, i) => [n.id, i]));
+    list.sort((a, b) => {
+      const avg = (node: TableNode) => {
+        const arr = Array.from(preds.get(node.id) || [])
+          .filter(p => prevPos.has(p))
+          .map(p => prevPos.get(p)!);
+        return arr.length ? arr.reduce((s, v) => s + v, 0) / arr.length : 1e6;
+      };
+      const diff = avg(a) - avg(b);
+      return Math.abs(diff) > 0.01 ? diff : (a.y ?? 0) - (b.y ?? 0) || a.name.localeCompare(b.name);
+    });
+  });
+
+  const estH = (t: TableNode) => {
+    const mode = colModes?.[t.id] ?? 'collapsed';
+    const base = estimateNodeHeight(t, mode);
+    if (mode !== 'collapsed') return base;
+    const revealed = t.cols.filter(
+      c =>
+        highlightState.activeCols.has(`${t.id}::${c.name}`) ||
+        highlightState.upKeys.has(`${t.id}::${c.name}`) ||
+        highlightState.downKeys.has(`${t.id}::${c.name}`)
+    ).length;
+    return revealed > 0 ? base + revealed * 28 + 10 : base;
+  };
+
+  const colHeights = new Map<number, number>();
+  let maxColHeight = 0;
+  sortedRanks.forEach(r => {
+    const list = byRank.get(r)!;
+    let h = 0;
+    list.forEach((t, idx) => {
+      h += estH(t);
+      if (idx < list.length - 1) h += ROW_GAP;
+    });
+    colHeights.set(r, h);
+    if (h > maxColHeight) maxColHeight = h;
+  });
+
+  sortedRanks.forEach((r, colIdx) => {
+    const x = 40 + colIdx * COL_GAP;
+    let y = 40 + Math.max(0, (maxColHeight - (colHeights.get(r) || 0)) / 2);
+    byRank.get(r)!.forEach(t => {
+      pos.set(t.id, { x, y });
+      y += estH(t) + ROW_GAP;
+    });
+  });
+
+  return pos;
 }

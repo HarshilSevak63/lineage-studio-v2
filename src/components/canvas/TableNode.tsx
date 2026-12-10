@@ -65,7 +65,6 @@ export const TableNodeCard = memo(function TableNodeCard({ data }: NodeProps<Tab
   const editMode = useLineageStore(s => s.editMode);
   const lockedDrag = useLineageStore(s => s.lockedDrag);
   const searchQuery = useLineageStore(s => s.searchQuery);
-  const hasSelectedColTrace = useLineageStore(s => s.selectedCol !== null);
   const colMode: ColumnViewMode = useLineageStore(s => s.nodeColModes[table.id] || 'collapsed');
   const pinned = useLineageStore(s => s.pinnedTooltipNodeId === table.id);
   const updateNodeInternals = useUpdateNodeInternals();
@@ -116,7 +115,8 @@ export const TableNodeCard = memo(function TableNodeCard({ data }: NodeProps<Tab
       const isBase = fallbackAllWhenNoKeys || (showKeysBase && isKey);
       const isAutoMatched =
         selectedColName === col.name ||
-        (hasSelectedColTrace && (upSet.has(col.name) || downSet.has(col.name))) ||
+        upSet.has(col.name) ||
+        downSet.has(col.name) ||
         addedColSet.has(col.name) ||
         removedColSet.has(col.name) ||
         Boolean(
@@ -144,7 +144,6 @@ export const TableNodeCard = memo(function TableNodeCard({ data }: NodeProps<Tab
     table.cols,
     searchQuery,
     selectedColName,
-    hasSelectedColTrace,
     upSet,
     downSet,
     addedColSet,

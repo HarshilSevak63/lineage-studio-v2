@@ -1,7 +1,14 @@
 import { useEffect, useRef } from 'react';
 import { useReactFlow, useViewport } from '@xyflow/react';
 import { ChevronDown, ChevronUp } from 'lucide-react';
-import { estimateNodeHeight, getKeyColumns, mixHex, NODE_W, type HighlightState } from '../../core';
+import {
+  computeFocusedFlowPositions,
+  estimateNodeHeight,
+  getKeyColumns,
+  mixHex,
+  NODE_W,
+  type HighlightState
+} from '../../core';
 import { useLineageStore } from '../../store/useLineageStore';
 
 interface DetailedMinimapProps {
@@ -64,6 +71,18 @@ export function DetailedMinimap({ highlightState, containerSize }: DetailedMinim
     );
     if (!visibleTables.length) return;
 
+    const useLinearFocusLayout =
+      hideUnrelated &&
+      (highlightState.mode === 'col' ||
+        highlightState.mode === 'node' ||
+        highlightState.mode === 'search') &&
+      visibleTables.length > 0 &&
+      visibleTables.length < model.tables.length;
+
+    const focusedPos = useLinearFocusLayout
+      ? computeFocusedFlowPositions(visibleTables, model.edges, highlightState, nodeColModes)
+      : null;
+
     let minX = Infinity;
     let minY = Infinity;
     let maxX = -Infinity;
@@ -74,8 +93,9 @@ export function DetailedMinimap({ highlightState, containerSize }: DetailedMinim
     >();
 
     visibleTables.forEach(t => {
-      const x = t.x ?? 0;
-      const y = t.y ?? 0;
+      const overridePos = focusedPos?.get(t.id);
+      const x = overridePos ? overridePos.x : (t.x ?? 0);
+      const y = overridePos ? overridePos.y : (t.y ?? 0);
       const isDiffExpanded =
         diffState &&
         (diffState.addedNodes.has(t.id) ||
