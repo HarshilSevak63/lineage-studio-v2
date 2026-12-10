@@ -1,8 +1,8 @@
 import type { LayerSpec } from './types';
 
 export const NODE_W = 268;
-export const COL_GAP = 344;
-export const ROW_GAP = 24;
+export const COL_GAP = 440;
+export const ROW_GAP = 40;
 export const DEFAULT_VISIBLE_COLS = 10;
 
 export interface PlatformBadgeMeta {
