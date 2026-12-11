@@ -253,9 +253,32 @@ export function parseImportTextToRaw(
   existingTables: Array<TableNode | RawTableInput> | null = null,
   defaultTargetName: string | null = null
 ): RawLineageData {
-  const trimmed = String(txt || '').trim();
+  let trimmed = String(txt || '').trim();
   if (!trimmed) {
     throw new Error('Paste SQL, dbt manifest.json, dbt schema.yml, or Lineage JSON/YAML first.');
+  }
+  const fenceMatch = trimmed.match(/^```[a-zA-Z0-9_-]*\r?\n([\s\S]*?)\r?\n```\s*$/);
+  if (fenceMatch) {
+    trimmed = fenceMatch[1].trim();
+  }
+  if (!trimmed.startsWith('{') && !trimmed.startsWith('[') && trimmed.endsWith('}')) {
+    const firstBrace = trimmed.indexOf('{');
+    if (firstBrace > 0 && firstBrace < 160) {
+      const candidate = trimmed.slice(firstBrace);
+      try {
+        const parsed = JSON.parse(candidate) as unknown;
+        if (
+          parsed &&
+          typeof parsed === 'object' &&
+          !Array.isArray(parsed) &&
+          Object.keys(parsed as Record<string, unknown>).length > 0
+        ) {
+          trimmed = candidate;
+        }
+      } catch {
+        // Leave trimmed untouched if prefix-stripped candidate is not valid JSON
+      }
+    }
   }
   if (
     !trimmed.startsWith('{{') &&
@@ -282,8 +305,9 @@ export function parseImportTextToRaw(
     /"(?:dbt_schema_version|resource_type|depends_on|parent_map|original_file_path)"\s*:/.test(trimmed) ||
     (/^\s*["}\]]/.test(trimmed) && /"\s*:\s*[\[{"0-9tfn]/i.test(trimmed))
   ) {
+    const preview = trimmed.slice(0, 40).replace(/\s+/g, ' ');
     throw new Error(
-      'Input looks like a truncated JSON fragment. Paste the complete JSON file or use "Load File(s)".'
+      `Input looks like a truncated JSON fragment (starts with "${preview}..." instead of "{"). Use "Load File(s)" or drag & drop manifest.json instead of copy-pasting.`
     );
   }
   if (looksLikeCatalogCsv(trimmed)) {

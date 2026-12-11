@@ -85,6 +85,15 @@ interface ImportModalProps {
   onClose: () => void;
 }
 
+const LARGE_IMPORT_PREVIEW_THRESHOLD = 100_000;
+
+function formatLargePreview(txt: string, label?: string | null): string {
+  const kb = Math.max(1, Math.round(txt.length / 1024));
+  const head = txt.slice(0, 1600);
+  const namePart = label ? `"${label}" ` : '';
+  return `${head}\n\n... [Full ${namePart}payload (${kb} KB) loaded in memory — click "Replace Current" or "+ Add to Existing" below]`;
+}
+
 export function ImportModal({
   open,
   initialText = '',
@@ -95,17 +104,36 @@ export function ImportModal({
   const [text, setText] = useState(initialText);
   const [status, setStatus] = useState(initialStatus);
   const [fileName, setFileName] = useState<string | null>(initialFileName);
+  const [largePayloadMeta, setLargePayloadMeta] = useState<{ kb: number; name: string | null } | null>(
+    null
+  );
+  const fullTextRef = useRef<string | null>(null);
   const fileRef = useRef<HTMLInputElement | null>(null);
 
   const importReplace = useLineageStore(s => s.importReplace);
   const importMerge = useLineageStore(s => s.importMerge);
   const existingTables = useLineageStore(s => s.model.tables);
 
+  const applyLoadedPayload = (rawTxt: string, nextFileName: string | null, nextStatus: string) => {
+    if (rawTxt.length > LARGE_IMPORT_PREVIEW_THRESHOLD) {
+      fullTextRef.current = rawTxt;
+      setLargePayloadMeta({
+        kb: Math.max(1, Math.round(rawTxt.length / 1024)),
+        name: nextFileName
+      });
+      setText(formatLargePreview(rawTxt, nextFileName));
+    } else {
+      fullTextRef.current = null;
+      setLargePayloadMeta(null);
+      setText(rawTxt);
+    }
+    setFileName(nextFileName);
+    setStatus(nextStatus);
+  };
+
   useEffect(() => {
     if (open) {
-      setText(initialText);
-      setStatus(initialStatus);
-      setFileName(initialFileName);
+      applyLoadedPayload(initialText, initialFileName, initialStatus);
     }
   }, [open, initialText, initialStatus, initialFileName]);
 
@@ -121,9 +149,11 @@ export function ImportModal({
     if (files.length === 1) {
       const f = files[0];
       const txt = await f.text();
-      setText(txt);
-      setFileName(f.name);
-      setStatus(`Loaded "${f.name}" — choose "+ Add to Existing" or "Replace Current"`);
+      applyLoadedPayload(
+        txt,
+        f.name,
+        `Loaded "${f.name}" (${Math.max(1, Math.round(txt.length / 1024))} KB) — choose "+ Add to Existing" or "Replace Current"`
+      );
       return;
     }
     try {
@@ -146,7 +176,8 @@ export function ImportModal({
 
   const runReplace = () => {
     try {
-      const parsed = parseImportTextToRaw(text, null, targetModelHint);
+      const payload = fullTextRef.current ?? text;
+      const parsed = parseImportTextToRaw(payload, null, targetModelHint);
       importReplace(parsed);
       onClose();
     } catch (err) {
@@ -156,7 +187,8 @@ export function ImportModal({
 
   const runMerge = () => {
     try {
-      const parsed = parseImportTextToRaw(text, existingTables, targetModelHint);
+      const payload = fullTextRef.current ?? text;
+      const parsed = parseImportTextToRaw(payload, existingTables, targetModelHint);
       importMerge(parsed);
       onClose();
     } catch (err) {
@@ -212,9 +244,11 @@ export function ImportModal({
               type="button"
               id="btn-import-sample-sql"
               onClick={() => {
-                setText(SAMPLE_SQL);
-                setFileName(null);
-                setStatus('Sample SQL loaded — choose Replace Current or + Add to Existing');
+                applyLoadedPayload(
+                  SAMPLE_SQL,
+                  null,
+                  'Sample SQL loaded — choose Replace Current or + Add to Existing'
+                );
               }}
               className="inline-flex h-8 items-center rounded-lg border border-[var(--border-hairline)] bg-[var(--bg-elevated)] px-3 text-xs font-medium hover:border-[var(--border-strong)]"
             >
@@ -224,25 +258,57 @@ export function ImportModal({
               type="button"
               id="btn-import-sample-dbt"
               onClick={() => {
-                setText(SAMPLE_DBT_MANIFEST);
-                setFileName(null);
-                setStatus('Sample dbt manifest loaded');
+                applyLoadedPayload(SAMPLE_DBT_MANIFEST, null, 'Sample dbt manifest loaded');
               }}
               className="inline-flex h-8 items-center rounded-lg border border-[var(--border-hairline)] bg-[var(--bg-elevated)] px-3 text-xs font-medium hover:border-[var(--border-strong)]"
             >
               Sample dbt Manifest
             </button>
+            {(text || largePayloadMeta) && (
+              <button
+                type="button"
+                onClick={() => applyLoadedPayload('', null, '')}
+                className="ml-auto inline-flex h-8 items-center rounded-lg border border-[var(--border-hairline)] bg-[var(--bg-elevated)] px-2.5 text-xs text-[var(--text-muted)] hover:border-[var(--border-strong)] hover:text-[var(--text-primary)]"
+              >
+                Clear
+              </button>
+            )}
           </div>
+
+          {largePayloadMeta && (
+            <div className="flex items-center justify-between rounded-lg border border-[var(--accent)]/40 bg-[var(--accent-soft)] px-3 py-1.5 text-[11px] text-[var(--accent-text)]">
+              <span>
+                Full {largePayloadMeta.name ? `"${largePayloadMeta.name}" ` : ''}payload (
+                {largePayloadMeta.kb} KB) ready in memory — preview shown below
+              </span>
+            </div>
+          )}
 
           <textarea
             id="import-textarea"
             value={text}
+            onPaste={e => {
+              const pasted =
+                e.clipboardData?.getData('text/plain') ||
+                e.clipboardData?.getData('text') ||
+                '';
+              if (pasted.length > LARGE_IMPORT_PREVIEW_THRESHOLD) {
+                e.preventDefault();
+                applyLoadedPayload(
+                  pasted,
+                  null,
+                  `Pasted ${Math.max(1, Math.round(pasted.length / 1024))} KB — choose "+ Add to Existing" or "Replace Current"`
+                );
+              }
+            }}
             onChange={e => {
+              fullTextRef.current = null;
+              setLargePayloadMeta(null);
               setText(e.target.value);
               if (fileName) setFileName(null);
             }}
             spellCheck={false}
-            placeholder="Paste SQL, dbt manifest.json, or dbt schema.yml here..."
+            placeholder="Paste SQL, dbt manifest.json, or dbt schema.yml here — or use Load File(s) for large manifest.json files..."
             className="h-72 w-full resize-none rounded-xl border border-[var(--border-hairline)] bg-[var(--bg-canvas)] p-3 font-[var(--font-mono)] text-xs text-[var(--text-primary)] outline-none focus:border-[var(--accent)]"
           />
         </div>
@@ -250,7 +316,7 @@ export function ImportModal({
         <div className="flex flex-wrap items-center justify-between gap-2 border-t border-[var(--border-hairline)] bg-[var(--bg-elevated)] px-5 py-3">
           <span
             title={status}
-            className={`max-w-sm truncate text-xs ${
+            className={`min-w-0 flex-1 break-words text-xs ${
               status.startsWith('Error:') ? 'text-rose-400' : 'text-[var(--text-secondary)]'
             }`}
           >

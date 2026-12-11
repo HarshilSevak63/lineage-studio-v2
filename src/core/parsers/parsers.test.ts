@@ -295,6 +295,9 @@ models:
     expect(() =>
       parseImportTextToRaw('"dbt_schema_version": "v12", "nodes": {}', null, null)
     ).toThrow(/truncated JSON/i);
+
+    const fenced = '```json\n' + v12Manifest + '\n```';
+    expect(parseImportTextToRaw(fenced, null, null).tables).toHaveLength(4);
   });
 
   it('auto-upgrades stale single-core dbt JSON into separate domain layers and cross-layer links', () => {
