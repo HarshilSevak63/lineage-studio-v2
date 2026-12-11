@@ -103,8 +103,8 @@ export function ImportModal({
 
   useEffect(() => {
     if (open) {
-      if (initialText) setText(initialText);
-      if (initialStatus) setStatus(initialStatus);
+      setText(initialText);
+      setStatus(initialStatus);
       setFileName(initialFileName);
     }
   }, [open, initialText, initialStatus, initialFileName]);
@@ -237,7 +237,10 @@ export function ImportModal({
           <textarea
             id="import-textarea"
             value={text}
-            onChange={e => setText(e.target.value)}
+            onChange={e => {
+              setText(e.target.value);
+              if (fileName) setFileName(null);
+            }}
             spellCheck={false}
             placeholder="Paste SQL, dbt manifest.json, or dbt schema.yml here..."
             className="h-72 w-full resize-none rounded-xl border border-[var(--border-hairline)] bg-[var(--bg-canvas)] p-3 font-[var(--font-mono)] text-xs text-[var(--text-primary)] outline-none focus:border-[var(--accent)]"
@@ -245,7 +248,14 @@ export function ImportModal({
         </div>
 
         <div className="flex flex-wrap items-center justify-between gap-2 border-t border-[var(--border-hairline)] bg-[var(--bg-elevated)] px-5 py-3">
-          <span className="max-w-sm truncate text-xs text-[var(--text-secondary)]">{status}</span>
+          <span
+            title={status}
+            className={`max-w-sm truncate text-xs ${
+              status.startsWith('Error:') ? 'text-rose-400' : 'text-[var(--text-secondary)]'
+            }`}
+          >
+            {status}
+          </span>
           <div className="flex items-center gap-2">
             <button
               type="button"

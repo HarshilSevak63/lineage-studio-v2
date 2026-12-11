@@ -228,6 +228,75 @@ models:
     expect(quarantine.x!).toBeGreaterThan(intQuality.x!);
   });
 
+  it('imports dbt v12 manifest.json via parseImportTextToRaw even with backslash paths, macros, unit_tests, or stale target hint', () => {
+    const v12Manifest = JSON.stringify({
+      metadata: {
+        dbt_schema_version: 'https://schemas.getdbt.com/dbt/manifest/v12.json',
+        dbt_version: '1.12.8',
+        project_name: 'dbt_weather'
+      },
+      nodes: {
+        'model.dbt_weather.stg_station_cdc': {
+          resource_type: 'model',
+          name: 'stg_station_cdc',
+          schema: 'SILVER',
+          original_file_path: 'models\\staging\\station_cdc\\stg_station_cdc.sql',
+          config: { materialized: 'view' },
+          depends_on: { macros: ['macro.dbt_weather.safe_integer'], nodes: ['source.dbt_weather.bronze.RAW_STATION_CDC'] }
+        },
+        'model.dbt_weather.int_station_cdc_quality': {
+          resource_type: 'model',
+          name: 'int_station_cdc_quality',
+          schema: 'SILVER',
+          original_file_path: 'models\\intermediate\\quality_checks\\int_station_cdc_quality.sql',
+          config: { materialized: 'view' },
+          depends_on: { macros: [], nodes: ['model.dbt_weather.stg_station_cdc'] }
+        },
+        'model.dbt_weather.int_station_cdc_accepted': {
+          resource_type: 'model',
+          name: 'int_station_cdc_accepted',
+          schema: 'SILVER',
+          original_file_path: 'models\\intermediate\\accepted_records\\int_station_cdc_accepted.sql',
+          config: { materialized: 'view' },
+          depends_on: { macros: [], nodes: ['model.dbt_weather.int_station_cdc_quality'] }
+        }
+      },
+      sources: {
+        'source.dbt_weather.bronze.RAW_STATION_CDC': {
+          resource_type: 'source',
+          name: 'RAW_STATION_CDC',
+          schema: 'BRONZE',
+          source_name: 'bronze'
+        }
+      },
+      macros: {
+        'macro.dbt_weather.safe_integer': { name: 'safe_integer', resource_type: 'macro' }
+      },
+      unit_tests: {
+        'unit_test.dbt_weather.ut_cdc': {
+          expect: { rows: [{ KAFKA_OFFSET: 507, QUALITY_FAILURES: ['INVALID_CDC_OPERATION'] }] }
+        }
+      }
+    });
+
+    const raw = parseImportTextToRaw(v12Manifest, null, 'stale_sql_hint');
+    const model = normalizeModel(raw);
+    autoLayout(model, true);
+
+    expect(model.tables).toHaveLength(4);
+    expect(model.edges).toHaveLength(3);
+    expect(model.byId.get('model.dbt_weather.int_station_cdc_accepted')?.x!).toBeGreaterThan(
+      model.byId.get('model.dbt_weather.int_station_cdc_quality')?.x!
+    );
+
+    expect(() =>
+      parseImportTextToRaw('["KAFKA_EVENT_CONFLICT"}], {"KAFKA_OFFSET": 507}', null, null)
+    ).toThrow(/Invalid or truncated JSON/);
+    expect(() =>
+      parseImportTextToRaw('"dbt_schema_version": "v12", "nodes": {}', null, null)
+    ).toThrow(/truncated JSON/i);
+  });
+
   it('auto-upgrades stale single-core dbt JSON into separate domain layers and cross-layer links', () => {
     const stale = {
       title: 'dbt Schema',
