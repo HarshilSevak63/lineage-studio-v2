@@ -152,10 +152,17 @@ export function buildExportSvg(
 
     const d = sameOrBack
       ? `M ${x1.toFixed(1)} ${y1.toFixed(1)} C ${(x1 + 42).toFixed(1)} ${y1.toFixed(1)}, ${(x2 + 42).toFixed(1)} ${y2.toFixed(1)}, ${x2.toFixed(1)} ${y2.toFixed(1)}`
-      : (() => {
-          const dx = Math.max(45, Math.abs(x2 - x1) * 0.45);
-          return `M ${x1.toFixed(1)} ${y1.toFixed(1)} C ${(x1 + dx).toFixed(1)} ${y1.toFixed(1)}, ${(x2 - dx).toFixed(1)} ${y2.toFixed(1)}, ${x2.toFixed(1)} ${y2.toFixed(1)}`;
-        })();
+      : x2 - x1 > 360 && Math.abs(y2 - y1) < 48
+        ? (() => {
+            const dx = x2 - x1;
+            const arch = Math.min(120, 96 + (dx - 360) * 0.03);
+            const ctrlY = Math.min(y1, y2) - arch;
+            return `M ${x1.toFixed(1)} ${y1.toFixed(1)} C ${(x1 + dx * 0.25).toFixed(1)} ${ctrlY.toFixed(1)}, ${(x2 - dx * 0.25).toFixed(1)} ${ctrlY.toFixed(1)}, ${x2.toFixed(1)} ${y2.toFixed(1)}`;
+          })()
+        : (() => {
+            const dx = Math.max(45, Math.abs(x2 - x1) * 0.45);
+            return `M ${x1.toFixed(1)} ${y1.toFixed(1)} C ${(x1 + dx).toFixed(1)} ${y1.toFixed(1)}, ${(x2 - dx).toFixed(1)} ${y2.toFixed(1)}, ${x2.toFixed(1)} ${y2.toFixed(1)}`;
+          })();
 
     let stroke = '#71717a';
     let sw = 1.4;

@@ -8,7 +8,7 @@ interface ManifestNode extends DbtItemMetaHint {
   source_name?: string;
   description?: string;
   depends_on?: { nodes?: string[] };
-  columns?: Record<string, { name?: string; description?: string }>;
+  columns?: Record<string, { name?: string; description?: string; data_type?: string }>;
 }
 
 interface ManifestData {
@@ -24,9 +24,20 @@ interface MutableManifestTable {
   name: string;
   schema: string;
   layer: string;
+  tags: string[];
+  owner?: string;
+  materialization?: string;
   meaning: string;
-  columns: Map<string, { name: string; note: string }>;
+  columns: Map<string, { name: string; note: string; dataType?: string }>;
 }
+
+const SKIP_RESOURCE_TYPES = new Set([
+  'test',
+  'unit_test',
+  'operation',
+  'sql_operation',
+  'macro'
+]);
 
 export function isDbtManifestObj(obj: unknown): obj is ManifestData {
   if (!obj || typeof obj !== 'object' || Array.isArray(obj)) return false;
@@ -56,7 +67,7 @@ export function parseDbtManifest(manifest: ManifestData): RawLineageData {
   rawEntries.forEach(([uid, item]) => {
     if (!item || typeof item !== 'object') return;
     const rtype = item.resource_type || uid.split('.')[0];
-    if (rtype === 'test' || rtype === 'operation' || rtype === 'macro') return;
+    if (SKIP_RESOURCE_TYPES.has(rtype)) return;
     const name = item.name || uid.split('.').pop() || uid;
     const schema = item.schema || item.source_name || '';
     let layer = inferLayerFromName(name, schema, item);
@@ -64,11 +75,27 @@ export function parseDbtManifest(manifest: ManifestData): RawLineageData {
     else if (rtype === 'exposure') layer = 'final';
     else if (rtype === 'seed' || rtype === 'snapshot') layer = 'staging';
 
-    const cols = new Map<string, { name: string; note: string }>();
+    const rawTags = [
+      ...(Array.isArray(item.tags) ? item.tags : []),
+      ...(Array.isArray(item.config?.tags) ? item.config.tags : [])
+    ];
+    const tags = Array.from(new Set(rawTags.map(String).map(s => s.trim()).filter(Boolean)));
+    const rawOwner = item.meta?.owner ?? item.config?.meta?.owner;
+    const owner = typeof rawOwner === 'string' && rawOwner.trim() ? rawOwner.trim() : undefined;
+    const rawMat = item.config?.materialized;
+    const materialization =
+      typeof rawMat === 'string' && rawMat.trim() ? rawMat.trim().toUpperCase() : undefined;
+
+    const cols = new Map<string, { name: string; note: string; dataType?: string }>();
     if (item.columns && typeof item.columns === 'object') {
       Object.entries(item.columns).forEach(([cn, cobj]) => {
         const cname = cobj?.name || cn;
-        cols.set(cname, { name: cname, note: cobj?.description || '' });
+        const dt = typeof cobj?.data_type === 'string' ? cobj.data_type.trim() : '';
+        cols.set(cname, {
+          name: cname,
+          note: cobj?.description || '',
+          ...(dt ? { dataType: dt } : {})
+        });
       });
     }
     tableMap.set(uid, {
@@ -76,6 +103,9 @@ export function parseDbtManifest(manifest: ManifestData): RawLineageData {
       name,
       schema,
       layer,
+      tags,
+      ...(owner ? { owner } : {}),
+      ...(materialization ? { materialization } : {}),
       meaning: item.description || `${rtype}: ${name}`,
       columns: cols
     });
@@ -84,7 +114,9 @@ export function parseDbtManifest(manifest: ManifestData): RawLineageData {
   rawEntries.forEach(([uid, item]) => {
     const tgt = tableMap.get(uid);
     if (!tgt) return;
-    const parents = manifest.parent_map?.[uid] || item.depends_on?.nodes || [];
+    const parents = Array.from(
+      new Set([...(manifest.parent_map?.[uid] || []), ...(item.depends_on?.nodes || [])])
+    );
     parents.forEach(pid => {
       const src = tableMap.get(pid);
       if (!src) return;
@@ -95,19 +127,23 @@ export function parseDbtManifest(manifest: ManifestData): RawLineageData {
           if (!edgeSet.has(ek)) {
             edgeSet.add(ek);
             edges.push({ from: `${pid}.${cname}`, to: `${uid}.${cname}` });
-            matchedColEdge = true;
           }
+          matchedColEdge = true;
         }
       });
       if (!matchedColEdge) {
         const sFirst = Array.from(src.columns.keys())[0] || '';
         const tFirst = Array.from(tgt.columns.keys())[0] || '';
-        edges.push({
-          from: sFirst ? `${pid}.${sFirst}` : pid,
-          to: tFirst ? `${uid}.${tFirst}` : uid,
-          dotted: true,
-          note: 'Model-level dbt dependency'
-        });
+        const ek = `${pid}.${sFirst}->${uid}.${tFirst}`;
+        if (!edgeSet.has(ek)) {
+          edgeSet.add(ek);
+          edges.push({
+            from: sFirst ? `${pid}.${sFirst}` : pid,
+            to: tFirst ? `${uid}.${tFirst}` : uid,
+            dotted: true,
+            note: 'Model-level dbt dependency'
+          });
+        }
       }
     });
   });
@@ -121,8 +157,14 @@ export function parseDbtManifest(manifest: ManifestData): RawLineageData {
     name: t.name,
     schema: t.schema,
     layer: t.layer,
+    platform: 'dbt',
+    ...(t.tags.length ? { tags: t.tags } : {}),
+    ...(t.owner ? { owner: t.owner } : {}),
+    ...(t.materialization ? { materialization: t.materialization } : {}),
     meaning: t.meaning,
-    columns: Array.from(t.columns.values()).map(c => (c.note ? c : c.name))
+    columns: Array.from(t.columns.values()).map(c =>
+      c.note || c.dataType ? c : c.name
+    )
   }));
 
   return {

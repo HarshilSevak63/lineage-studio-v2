@@ -56,6 +56,29 @@ describe('Domain autoLayout, traversal, diff & exporters', () => {
     expect(top.x! - base.x!).toBeGreaterThanOrEqual(400);
   });
 
+  it('places downstream same-layer dbt models (including matching columns) in the next column', () => {
+    const m = normalizeModel({
+      tables: [
+        { id: 'stg_events', name: 'stg_events', layer: 'staging', platform: 'dbt', columns: ['event_id'] },
+        { id: 'int_quality', name: 'int_quality', layer: 'intermediate', platform: 'dbt', columns: ['event_id'] },
+        { id: 'int_accepted', name: 'int_accepted', layer: 'intermediate', platform: 'dbt', columns: ['event_id'] }
+      ],
+      edges: [
+        { from: 'stg_events.event_id', to: 'int_quality.event_id' },
+        { from: 'stg_events.event_id', to: 'int_accepted.event_id' },
+        { from: 'int_quality.event_id', to: 'int_accepted.event_id' }
+      ]
+    });
+    autoLayout(m, true);
+    const stg = m.byId.get('stg_events')!;
+    const quality = m.byId.get('int_quality')!;
+    const accepted = m.byId.get('int_accepted')!;
+    expect(quality._rank).toBe(2);
+    expect(accepted._rank).toBe(3);
+    expect(accepted.x! - quality.x!).toBeGreaterThanOrEqual(400);
+    expect(quality.x!).toBeGreaterThan(stg.x!);
+  });
+
   it('places mart downstream of fct_orders left-to-right even without explicit rank hints', () => {
     const m = normalizeModel({
       tables: [

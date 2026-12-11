@@ -27,24 +27,41 @@ export const LineageEdgePath = memo(function LineageEdgePath(props: EdgeProps<Li
   const isHovered = hoveredEdge?.idx === edgeIdx;
   const isSelected = selected || selectedEdgeIdx === edgeIdx;
 
-  // Bow same-column / backward FK arcs cleanly into the right gutter instead of cutting across cards
-  const sameOrBackCol = targetX < sourceX - 24 && Math.abs(sourceX - targetX) < 320;
-  const path = sameOrBackCol
-    ? `M ${sourceX} ${sourceY} C ${sourceX + 46} ${sourceY}, ${targetX + 46} ${targetY}, ${targetX} ${targetY}`
-    : getBezierPath({
-        sourceX,
-        sourceY,
-        sourcePosition,
-        targetX,
-        targetY,
-        targetPosition,
-        curvature: 0.42
-      })[0];
+  let path: string;
+  if (targetX < sourceX - 24) {
+    // Route same-column or backward edges through the gap / overhead arch instead of cutting across cards
+    if (Math.abs(sourceY - targetY) < 40) {
+      const span = Math.max(120, Math.abs(sourceX - targetX));
+      const arch = Math.min(110, 68 + span * 0.05);
+      const topY = Math.min(sourceY, targetY) - arch;
+      path = `M ${sourceX} ${sourceY} C ${sourceX + 48} ${topY}, ${targetX - 48} ${topY}, ${targetX} ${targetY}`;
+    } else {
+      const midY = (sourceY + targetY) / 2;
+      const out = Math.min(72, Math.max(46, Math.abs(sourceX - targetX) * 0.2));
+      path = `M ${sourceX} ${sourceY} C ${sourceX + out} ${midY}, ${targetX - out} ${midY}, ${targetX} ${targetY}`;
+    }
+  } else if (targetX - sourceX > 360 && Math.abs(targetY - sourceY) < 48) {
+    // Arch horizontal skip-column edges cleanly over intermediate column cards
+    const dx = targetX - sourceX;
+    const arch = Math.min(120, 96 + (dx - 360) * 0.03);
+    const ctrlY = Math.min(sourceY, targetY) - arch;
+    path = `M ${sourceX} ${sourceY} C ${sourceX + dx * 0.25} ${ctrlY}, ${targetX - dx * 0.25} ${ctrlY}, ${targetX} ${targetY}`;
+  } else {
+    path = getBezierPath({
+      sourceX,
+      sourceY,
+      sourcePosition,
+      targetX,
+      targetY,
+      targetPosition,
+      curvature: 0.42
+    })[0];
+  }
 
   const traceState = data?.traceState || 'muted';
   let stroke = 'var(--text-muted)';
-  let strokeWidth = 1.4;
-  let opacity = 0.48;
+  let strokeWidth = 1.5;
+  let opacity = 0.68;
   let marker = 'url(#arrow-muted)';
 
   if (data?.diffStatus === 'added') {
