@@ -79,8 +79,8 @@ export function getTableEffectiveTier(t: { _rank?: number; rank?: number | null;
 }
 
 export interface DbtItemMetaHint {
-  meta?: { layer?: unknown };
-  config?: { meta?: { layer?: unknown }; schema?: unknown };
+  meta?: { layer?: unknown; owner?: unknown };
+  config?: { meta?: { layer?: unknown; owner?: unknown }; schema?: unknown; tags?: unknown[]; materialized?: unknown };
   tags?: unknown[];
   fqn?: unknown[] | string;
   original_file_path?: string;
@@ -96,10 +96,15 @@ export function inferLayerFromName(
     return metaLayer.trim().toLowerCase();
   }
   const cfgSchema = item?.config?.schema ? String(item.config.schema) : '';
-  const tagStr = Array.isArray(item?.tags) ? item.tags.join('.') : '';
+  const allTags = [
+    ...(Array.isArray(item?.tags) ? item.tags : []),
+    ...(Array.isArray(item?.config?.tags) ? item.config.tags : [])
+  ];
+  const tagStr = allTags.join('.');
+  const filePath = item?.original_file_path ? String(item.original_file_path).replace(/[/\\]/g, '.') : '';
   const fqn =
-    item && (item.fqn || item.original_file_path)
-      ? `${Array.isArray(item.fqn) ? item.fqn.join('.') : String(item.fqn || '')}.${item.original_file_path || ''}`
+    item && (item.fqn || filePath)
+      ? `${Array.isArray(item.fqn) ? item.fqn.join('.') : String(item.fqn || '')}.${filePath}`
       : '';
   const nm = String(name || '').toLowerCase();
   const ctx = `${schema}.${cfgSchema}.${tagStr}.${fqn}`.toLowerCase();

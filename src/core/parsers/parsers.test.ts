@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import {
+  autoLayout,
   mergeParsedIntoExisting,
   normalizeModel,
   parseDbtManifest,
@@ -133,6 +134,98 @@ models:
     expect(raw.tables).toHaveLength(3);
     expect(raw.tables?.find(t => t.name === 'fin_rev')?.layer).toBe('finance');
     expect(raw.edges).toHaveLength(2);
+  });
+
+  it('parses manifest.json with 0-column models, multi-source same-layer int chains, and no spurious auto-upgrade', () => {
+    const manifest = {
+      metadata: { project_name: 'dbt_weather', dbt_schema_version: 'v12' },
+      sources: {
+        'source.dbt_weather.bronze.raw_forecast_api': {
+          resource_type: 'source',
+          name: 'RAW_FORECAST_API',
+          schema: 'BRONZE'
+        },
+        'source.dbt_weather.bronze.raw_climate_batch': {
+          resource_type: 'source',
+          name: 'RAW_CLIMATE_BATCH',
+          schema: 'BRONZE'
+        }
+      },
+      nodes: {
+        'model.dbt_weather.stg_openmeteo_hourly': {
+          resource_type: 'model',
+          name: 'stg_openmeteo_hourly',
+          schema: 'SILVER',
+          config: { materialized: 'view', tags: ['weather'] },
+          depends_on: { nodes: ['source.dbt_weather.bronze.raw_forecast_api'] }
+        },
+        'model.dbt_weather.int_openmeteo_hourly_quality': {
+          resource_type: 'model',
+          name: 'int_openmeteo_hourly_quality',
+          schema: 'SILVER',
+          original_file_path: 'models/intermediate/int_openmeteo_hourly_quality.sql',
+          config: { materialized: 'table' },
+          depends_on: { nodes: ['model.dbt_weather.stg_openmeteo_hourly'] }
+        },
+        'model.dbt_weather.int_openmeteo_hourly_accepted': {
+          resource_type: 'model',
+          name: 'int_openmeteo_hourly_accepted',
+          schema: 'SILVER',
+          original_file_path: 'models/intermediate/int_openmeteo_hourly_accepted.sql',
+          config: { materialized: 'table' },
+          depends_on: {
+            nodes: [
+              'model.dbt_weather.stg_openmeteo_hourly',
+              'model.dbt_weather.int_openmeteo_hourly_quality'
+            ]
+          }
+        },
+        'model.dbt_weather.quarantine_openmeteo_hourly': {
+          resource_type: 'model',
+          name: 'quarantine_openmeteo_hourly',
+          schema: 'QUARANTINE',
+          depends_on: { nodes: ['model.dbt_weather.int_openmeteo_hourly_quality'] }
+        },
+        'unit_test.dbt_weather.ut_quality': {
+          resource_type: 'unit_test',
+          name: 'ut_quality'
+        }
+      },
+      parent_map: {
+        'model.dbt_weather.stg_openmeteo_hourly': ['source.dbt_weather.bronze.raw_forecast_api'],
+        'model.dbt_weather.int_openmeteo_hourly_quality': ['model.dbt_weather.stg_openmeteo_hourly'],
+        'model.dbt_weather.int_openmeteo_hourly_accepted': [
+          'model.dbt_weather.stg_openmeteo_hourly',
+          'model.dbt_weather.int_openmeteo_hourly_quality',
+          'model.dbt_weather.stg_openmeteo_hourly'
+        ],
+        'model.dbt_weather.quarantine_openmeteo_hourly': [
+          'model.dbt_weather.int_openmeteo_hourly_quality'
+        ]
+      }
+    };
+
+    const m = normalizeModel(manifest);
+    autoLayout(m, true);
+
+    expect(m._autoUpgradedDbt).toBe(false);
+    expect(m.tables).toHaveLength(6);
+    expect(m.edges).toHaveLength(5);
+
+    const stg = m.byId.get('model.dbt_weather.stg_openmeteo_hourly')!;
+    const intQuality = m.byId.get('model.dbt_weather.int_openmeteo_hourly_quality')!;
+    const intAccepted = m.byId.get('model.dbt_weather.int_openmeteo_hourly_accepted')!;
+    const quarantine = m.byId.get('model.dbt_weather.quarantine_openmeteo_hourly')!;
+
+    expect(stg.platform).toBe('dbt');
+    expect(stg.materialization).toBe('VIEW');
+    expect(stg.tags).toEqual(['weather']);
+    expect(intQuality.layer).toBe('intermediate');
+    expect(intAccepted.layer).toBe('intermediate');
+    expect(intAccepted._rank).toBeGreaterThan(intQuality._rank!);
+    expect(intAccepted.x!).toBeGreaterThan(intQuality.x!);
+    expect(intQuality.x!).toBeGreaterThan(stg.x!);
+    expect(quarantine.x!).toBeGreaterThan(intQuality.x!);
   });
 
   it('auto-upgrades stale single-core dbt JSON into separate domain layers and cross-layer links', () => {

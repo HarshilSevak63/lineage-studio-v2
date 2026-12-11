@@ -34,6 +34,7 @@ export function normalizeModel(rawInput: unknown): LineageModel {
     throw new Error('Root must be a JSON/YAML object.');
   }
   let raw = rawInput as RawLineageData;
+  let isAuthoritativeDbtManifest = false;
   if (isCatalogRowArray(rawInput)) {
     raw = parseCatalogRowsToLineage(rawInput);
   } else if (isAdfObj(raw)) {
@@ -42,6 +43,7 @@ export function normalizeModel(rawInput: unknown): LineageModel {
     raw = parseDbtSchemaYaml(raw);
   } else if (isDbtManifestObj(raw)) {
     raw = parseDbtManifest(raw);
+    isAuthoritativeDbtManifest = true;
   }
 
   const rawTables = Array.isArray(raw.tables)
@@ -162,7 +164,11 @@ export function normalizeModel(rawInput: unknown): LineageModel {
   const hasExplicitRanks = rawTables.some(
     t => typeof t.rank === 'number' || typeof t.tier === 'number'
   );
-  if (!hasExplicitRanks && tables.length >= 2) {
+  const isSerializedDbtManifest =
+    edges.length > 0 &&
+    tables.length > 0 &&
+    tables.every(t => t.platform === 'dbt');
+  if (!isAuthoritativeDbtManifest && !isSerializedDbtManifest && !hasExplicitRanks && tables.length >= 2) {
     const hasUnseparatedDbt = tables.some(t => {
       const inf = inferLayerFromName(t.name, t.schema);
       return (
@@ -171,7 +177,11 @@ export function normalizeModel(rawInput: unknown): LineageModel {
     });
     const hasRawAndStg =
       tables.some(t => /^raw_/i.test(t.name)) && tables.some(t => /^stg_/i.test(t.name));
-    const hasRawToStgEdge = edges.some(e => /^raw_/i.test(e.fromNode) && /^stg_/i.test(e.toNode));
+    const hasRawToStgEdge = edges.some(e => {
+      const fn = byId.get(e.fromNode)?.name || e.fromNode;
+      const tn = byId.get(e.toNode)?.name || e.toNode;
+      return /^raw_/i.test(fn) && /^stg_/i.test(tn);
+    });
     if (hasUnseparatedDbt || (hasRawAndStg && !hasRawToStgEdge)) {
       tables.forEach(t => {
         if (t.layer === 'core') {
