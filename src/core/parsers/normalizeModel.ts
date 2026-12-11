@@ -258,12 +258,18 @@ export function parseImportTextToRaw(
     throw new Error('Paste SQL, dbt manifest.json, dbt schema.yml, or Lineage JSON/YAML first.');
   }
   if (
-    !defaultTargetName &&
     !trimmed.startsWith('{{') &&
     !trimmed.startsWith('{%') &&
     (trimmed.startsWith('{') || trimmed.startsWith('['))
   ) {
-    const obj = JSON.parse(trimmed) as unknown;
+    let obj: unknown;
+    try {
+      obj = JSON.parse(trimmed) as unknown;
+    } catch (err) {
+      throw new Error(
+        `Invalid or truncated JSON (${(err as Error).message}). Paste the full JSON or use "Load File(s)".`
+      );
+    }
     if (isCatalogRowArray(obj)) return parseCatalogRowsToLineage(obj, existingTables);
     if (isAdfObj(obj)) return parseAdfJson(obj, existingTables);
     if (isDbtSchemaObj(obj)) return parseDbtSchemaYaml(obj, existingTables);
@@ -271,6 +277,14 @@ export function parseImportTextToRaw(
     const rec = obj as RawLineageData;
     if (rec && (Array.isArray(rec.tables) || Array.isArray(rec.nodes))) return rec;
     throw new Error('JSON must contain "tables", "nodes", ADF pipelines/datasets, catalog rows, or dbt schema keys.');
+  }
+  if (
+    /"(?:dbt_schema_version|resource_type|depends_on|parent_map|original_file_path)"\s*:/.test(trimmed) ||
+    (/^\s*["}\]]/.test(trimmed) && /"\s*:\s*[\[{"0-9tfn]/i.test(trimmed))
+  ) {
+    throw new Error(
+      'Input looks like a truncated JSON fragment. Paste the complete JSON file or use "Load File(s)".'
+    );
   }
   if (looksLikeCatalogCsv(trimmed)) {
     return parseCatalogRowsToLineage(parseCsvToCatalogRows(trimmed), existingTables);
