@@ -1,0 +1,83 @@
+name: Deploy development preview
+
+on:
+  push:
+    branches: [development]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: development-preview
+  cancel-in-progress: true
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    outputs:
+      revision: ${{ steps.revision.outputs.sha }}
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          ref: ${{ github.event_name == 'push' && github.sha || 'refs/heads/development' }}
+          persist-credentials: false
+      - id: revision
+        run: echo "sha=$(git rev-parse HEAD)" >> "$GITHUB_OUTPUT"
+      - uses: actions/setup-node@v6
+        with:
+          node-version: "22"
+          cache: npm
+      - run: npm ci
+      - run: npm run typecheck
+      - run: npm test
+      - run: npm run build
+      - uses: actions/upload-artifact@v7
+        with:
+          name: development-site
+          path: dist/
+          if-no-files-found: error
+          retention-days: 1
+
+  publish:
+    needs: build
+    runs-on: ubuntu-latest
+    steps:
+      - name: Check preview credentials
+        env:
+          PREVIEW_TOKEN: ${{ secrets.PREVIEW_DEPLOY_TOKEN }}
+        run: |
+          if [[ -z "$PREVIEW_TOKEN" ]]; then
+            echo "::error::Set PREVIEW_DEPLOY_TOKEN in the source repository. See docs/development-preview.md."
+            exit 1
+          fi
+      - name: Check out the dedicated Pages branch
+        uses: actions/checkout@v6
+        with:
+          repository: HarshilSevak63/lineage-studio-v2-preview
+          ref: gh-pages
+          token: ${{ secrets.PREVIEW_DEPLOY_TOKEN }}
+          path: site
+      - uses: actions/download-artifact@v8
+        with:
+          name: development-site
+          path: bundle
+      - name: Publish the tested bundle to the preview repository
+        working-directory: site
+        env:
+          REVISION: ${{ needs.build.outputs.revision }}
+        run: |
+          set -euo pipefail
+          test -s ../bundle/index.html
+          git rm -r --ignore-unmatch -- .
+          cp -R ../bundle/. .
+          touch .nojekyll
+          git add --all
+          if git diff --cached --quiet; then
+            echo "Preview already matches $REVISION."
+            exit 0
+          fi
+          git config user.name 'github-actions[bot]'
+          git config user.email '41898282+github-actions[bot]@users.noreply.github.com'
+          git commit -m "Preview development at $REVISION"
+          git push origin HEAD:refs/heads/gh-pages
