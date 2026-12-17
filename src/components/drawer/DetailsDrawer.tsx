@@ -58,7 +58,7 @@ export function DetailsDrawer() {
                   ? selectCol(activeEdge.fromNode, activeEdge.fromCol)
                   : selectNode(activeEdge.fromNode)
               }
-              className="flex w-full items-center justify-between rounded-lg border border-amber-500/40 bg-amber-500/10 px-3 py-2 text-left font-[var(--font-mono)] text-[11px] text-amber-300"
+              className="flex w-full items-center justify-between rounded-lg border border-[var(--trace-up)]/40 bg-[var(--trace-up-soft)] px-3 py-2 text-left font-[var(--font-mono)] text-[11px] text-[var(--trace-up)]"
             >
               <span>
                 {ft ? ft.name : activeEdge.fromNode}.{activeEdge.fromCol || '*'}
@@ -78,7 +78,7 @@ export function DetailsDrawer() {
                   ? selectCol(activeEdge.toNode, activeEdge.toCol)
                   : selectNode(activeEdge.toNode)
               }
-              className="flex w-full items-center justify-between rounded-lg border border-cyan-500/40 bg-cyan-500/10 px-3 py-2 text-left font-[var(--font-mono)] text-[11px] text-cyan-300"
+              className="flex w-full items-center justify-between rounded-lg border border-[var(--trace-down)]/40 bg-[var(--trace-down-soft)] px-3 py-2 text-left font-[var(--font-mono)] text-[11px] text-[var(--trace-down)]"
             >
               <span>
                 {tt ? tt.name : activeEdge.toNode}.{activeEdge.toCol || '*'}
@@ -251,12 +251,12 @@ export function DetailsDrawer() {
                   onClick={() =>
                     ed.fromCol ? selectCol(ed.fromNode, ed.fromCol) : selectNode(ed.fromNode)
                   }
-                  className="flex w-full items-center justify-between rounded-lg border border-[var(--border-hairline)] bg-[var(--bg-elevated)] px-2.5 py-1.5 text-left font-[var(--font-mono)] text-[11px] hover:border-amber-500/50"
+                  className="flex w-full items-center justify-between rounded-lg border border-[var(--border-hairline)] bg-[var(--bg-elevated)] px-2.5 py-1.5 text-left font-[var(--font-mono)] text-[11px] hover:border-[var(--trace-up)]"
                 >
                   <span className="truncate">
                     {model.byId.get(ed.fromNode)?.name || ed.fromNode}.{ed.fromCol || '*'}
                   </span>
-                  <ArrowUpRight className="h-3 w-3 shrink-0 text-amber-400" />
+                  <ArrowUpRight className="h-3 w-3 shrink-0 text-[var(--trace-up)]" />
                 </button>
               ))}
             </div>
@@ -279,12 +279,12 @@ export function DetailsDrawer() {
                   onClick={() =>
                     ed.toCol ? selectCol(ed.toNode, ed.toCol) : selectNode(ed.toNode)
                   }
-                  className="flex w-full items-center justify-between rounded-lg border border-[var(--border-hairline)] bg-[var(--bg-elevated)] px-2.5 py-1.5 text-left font-[var(--font-mono)] text-[11px] hover:border-cyan-500/50"
+                  className="flex w-full items-center justify-between rounded-lg border border-[var(--border-hairline)] bg-[var(--bg-elevated)] px-2.5 py-1.5 text-left font-[var(--font-mono)] text-[11px] hover:border-[var(--accent)]"
                 >
                   <span className="truncate">
                     {model.byId.get(ed.toNode)?.name || ed.toNode}.{ed.toCol || '*'}
                   </span>
-                  <ArrowDownRight className="h-3 w-3 shrink-0 text-cyan-400" />
+                  <ArrowDownRight className="h-3 w-3 shrink-0 text-[var(--accent-text)]" />
                 </button>
               ))}
             </div>

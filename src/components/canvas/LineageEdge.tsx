@@ -69,7 +69,7 @@ export const LineageEdgePath = memo(function LineageEdgePath(props: EdgeProps<Li
     stroke = '#10b981';
     strokeWidth = 2.2;
     opacity = 0.95;
-    marker = 'url(#arrow-down)';
+    marker = 'url(#arrow-added)';
   } else if (data?.diffStatus === 'removed') {
     stroke = '#ef4444';
     strokeWidth = 2.0;
@@ -93,7 +93,7 @@ export const LineageEdgePath = memo(function LineageEdgePath(props: EdgeProps<Li
     stroke = isSelected ? 'var(--accent)' : 'var(--trace-down)';
     strokeWidth = 2.6;
     opacity = 1;
-    marker = 'url(#arrow-down)';
+    marker = isSelected ? 'url(#arrow-selected)' : 'url(#arrow-down)';
   }
 
   return (

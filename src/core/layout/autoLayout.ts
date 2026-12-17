@@ -90,7 +90,7 @@ export function estimateNodeHeight(
     vis = keyCnt > 0 ? keyCnt : t.cols.length;
   }
   const footerH = t.cols.length > 0 ? 30 : 0;
-  return headerH + (vis > 0 ? vis * 28 + 10 : 0) + footerH + 8;
+  return headerH + (vis > 0 ? vis * 30 + 12 : 0) + footerH + 8;
 }
 
 function isIntraLayerFkSibling(

@@ -290,7 +290,7 @@ export function ConnectModal({ open, onClose }: ConnectModalProps) {
               }}
               className={`inline-flex items-center gap-1.5 rounded-md px-2.5 py-1 text-[11px] font-medium transition ${
                 connectMode === 'static'
-                  ? 'bg-[var(--accent)] text-white shadow-xs'
+                  ? 'bg-[var(--accent)] text-[var(--on-accent)] shadow-xs'
                   : 'text-[var(--text-muted)] hover:text-[var(--text-primary)]'
               }`}
             >
@@ -305,7 +305,7 @@ export function ConnectModal({ open, onClose }: ConnectModalProps) {
               }}
               className={`inline-flex items-center gap-1.5 rounded-md px-2.5 py-1 text-[11px] font-medium transition ${
                 connectMode === 'bridge'
-                  ? 'bg-[var(--accent)] text-white shadow-xs'
+                  ? 'bg-[var(--accent)] text-[var(--on-accent)] shadow-xs'
                   : 'text-[var(--text-muted)] hover:text-[var(--text-primary)]'
               }`}
             >
@@ -642,7 +642,7 @@ export function ConnectModal({ open, onClose }: ConnectModalProps) {
               type="button"
               disabled={busy}
               onClick={() => void pullMetadata('merge')}
-              className="inline-flex h-8 items-center gap-1.5 rounded-lg bg-[var(--accent)] px-3.5 text-xs font-semibold text-white hover:brightness-110 disabled:opacity-45"
+              className="inline-flex h-8 items-center gap-1.5 rounded-lg bg-[var(--accent)] px-3.5 text-xs font-semibold text-[var(--on-accent)] hover:brightness-110 disabled:opacity-45"
             >
               <FilePlus2 className="h-3.5 w-3.5" /> + Add to End-to-End
             </button>

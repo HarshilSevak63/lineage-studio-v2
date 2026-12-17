@@ -1,3 +1,4 @@
+import { diagramTheme } from '../theme';
 import { DEFAULT_VISIBLE_COLS, mixHex, NODE_W, ROW_GAP } from '../layers';
 import type { HighlightState, LineageModel, TableNode, ThemeMode } from '../types';
 
@@ -25,40 +26,11 @@ export function buildExportSvg(
   hideUnrelated: boolean,
   themeMode: ThemeMode
 ): ExportSvgResult {
-  const isDark = themeMode === 'dark';
-  const theme = isDark
-    ? {
-        bg: '#09090b',
-        panel: '#111114',
-        panel2: '#18181b',
-        border: '#27272a',
-        text: '#f4f4f5',
-        dim: '#71717a',
-        accent: '#10b981',
-        up: '#f59e0b',
-        upSoft: '#451a03',
-        upText: '#fcd34d',
-        downSoft: '#052e16',
-        downText: '#6ee7b7',
-        sans: '"Plus Jakarta Sans", system-ui, sans-serif',
-        mono: '"JetBrains Mono", ui-monospace, monospace'
-      }
-    : {
-        bg: '#f5f3ee',
-        panel: '#ffffff',
-        panel2: '#faf8f4',
-        border: '#e4e0d8',
-        text: '#18181b',
-        dim: '#71717a',
-        accent: '#059669',
-        up: '#d97706',
-        upSoft: '#fef3c7',
-        upText: '#92400e',
-        downSoft: '#d1fae5',
-        downText: '#065f46',
-        sans: '"Plus Jakarta Sans", system-ui, sans-serif',
-        mono: '"JetBrains Mono", ui-monospace, monospace'
-      };
+  const theme = {
+    ...diagramTheme[themeMode],
+    sans: '"Plus Jakarta Sans", system-ui, sans-serif',
+    mono: '"JetBrains Mono", ui-monospace, monospace'
+  };
 
   const visibleTables: TableNode[] = model.tables.filter(
     t => !hiddenLayers.has(t.layer) && !(hideUnrelated && hs.mode !== 'all' && !hs.nodes.has(t.id))
@@ -170,7 +142,7 @@ export function buildExportSvg(
             return `M ${x1.toFixed(1)} ${y1.toFixed(1)} C ${(x1 + dx).toFixed(1)} ${y1.toFixed(1)}, ${(x2 - dx).toFixed(1)} ${y2.toFixed(1)}, ${x2.toFixed(1)} ${y2.toFixed(1)}`;
           })();
 
-    let stroke = '#71717a';
+    let stroke: string = theme.dim;
     let sw = 1.4;
     let op = hs.mode === 'all' ? 0.55 : 0.16;
     let marker = 'url(#exp-arrow-muted)';
@@ -180,7 +152,7 @@ export function buildExportSvg(
       op = 0.95;
       marker = 'url(#exp-arrow-up)';
     } else if (state === 'down') {
-      stroke = theme.accent;
+      stroke = theme.down;
       sw = 2.1;
       op = 0.95;
       marker = 'url(#exp-arrow-down)';
@@ -196,10 +168,10 @@ export function buildExportSvg(
       const isVis = hs.mode === 'all' || hs.nodes.has(cd.t.id);
       const isFocus = hs.focusNode === cd.t.id;
       const op = !isVis ? 0.18 : 1;
-      const cardFill = mixHex(lc, theme.panel, 6);
-      const hdrFill = mixHex(lc, theme.panel2, 16);
+      const cardFill = theme.panel;
+      const hdrFill = theme.panel2;
       const pillFill = mixHex(lc, theme.panel, 16);
-      const borderStroke = isFocus ? theme.up : mixHex(lc, theme.border, 52);
+      const borderStroke = isFocus ? theme.accentText : mixHex(lc, theme.border, 20);
       const cx = cd.x + ox;
       const cy = cd.y + oy;
 
@@ -209,19 +181,19 @@ export function buildExportSvg(
           const ry = r.y + oy;
           let rowFill = 'transparent';
           let rowStroke = 'transparent';
-          let textFill = theme.text;
+          let textFill: string = theme.text;
           if (r.cls === 'selected') {
             rowFill = theme.accent;
             rowStroke = theme.accent;
-            textFill = '#ffffff';
+            textFill = theme.onAccent;
           } else if (r.cls === 'up') {
             rowFill = theme.upSoft;
             rowStroke = theme.up;
-            textFill = theme.upText;
+            textFill = theme.up;
           } else if (r.cls === 'down') {
             rowFill = theme.downSoft;
-            rowStroke = theme.accent;
-            textFill = theme.downText;
+            rowStroke = theme.down;
+            textFill = theme.down;
           }
           const label = truncateText(r.name, r.deg ? 25 : 30);
           return (
@@ -229,7 +201,7 @@ export function buildExportSvg(
             `<rect x="${rx.toFixed(1)}" y="${ry.toFixed(1)}" width="${r.w.toFixed(1)}" height="${r.h.toFixed(1)}" rx="6" fill="${rowFill}" stroke="${rowStroke}"/>` +
             `<text x="${(rx + 8).toFixed(1)}" y="${(ry + r.h / 2 + 3.5).toFixed(1)}" font-family="${escapeXml(theme.mono)}" font-size="11" fill="${textFill}">${escapeXml(label)}</text>` +
             (r.deg
-              ? `<text x="${(rx + r.w - 8).toFixed(1)}" y="${(ry + r.h / 2 + 3).toFixed(1)}" text-anchor="end" font-family="${escapeXml(theme.mono)}" font-size="9.5" fill="${r.cls === 'selected' ? '#ffffff' : theme.dim}">${escapeXml(r.deg)}</text>`
+              ? `<text x="${(rx + r.w - 8).toFixed(1)}" y="${(ry + r.h / 2 + 3).toFixed(1)}" text-anchor="end" font-family="${escapeXml(theme.mono)}" font-size="9.5" fill="${r.cls === 'selected' ? theme.onAccent : theme.dim}">${escapeXml(r.deg)}</text>`
               : '') +
             `</g>`
           );
@@ -238,9 +210,8 @@ export function buildExportSvg(
 
       return (
         `<g opacity="${op}">` +
-        `<rect x="${cx.toFixed(1)}" y="${cy.toFixed(1)}" width="${cd.w.toFixed(1)}" height="${cd.h.toFixed(1)}" rx="12" fill="${cardFill}" stroke="${borderStroke}" stroke-width="1.5"/>` +
-        `<rect x="${(cx + 1).toFixed(1)}" y="${(cy + 1).toFixed(1)}" width="${(cd.w - 2).toFixed(1)}" height="${cd.headerH}" rx="11" fill="${hdrFill}"/>` +
-        `<rect x="${(cx + 1).toFixed(1)}" y="${(cy + 0.5).toFixed(1)}" width="${(cd.w - 2).toFixed(1)}" height="3" rx="1.5" fill="${escapeXml(lc)}"/>` +
+        `<rect x="${cx.toFixed(1)}" y="${cy.toFixed(1)}" width="${cd.w.toFixed(1)}" height="${cd.h.toFixed(1)}" rx="19" fill="${cardFill}" stroke="${borderStroke}" stroke-width="1.5"/>` +
+        `<rect x="${(cx + 1).toFixed(1)}" y="${(cy + 1).toFixed(1)}" width="${(cd.w - 2).toFixed(1)}" height="${cd.headerH}" rx="18" fill="${hdrFill}"/>` +
         `<circle cx="${(cx + 15).toFixed(1)}" cy="${(cy + 19).toFixed(1)}" r="4.5" fill="${escapeXml(lc)}"/>` +
         `<text x="${(cx + 26).toFixed(1)}" y="${(cy + 22).toFixed(1)}" font-family="${escapeXml(theme.sans)}" font-size="12" font-weight="700" fill="${theme.text}">${escapeXml(truncateText(cd.t.name, 23))}</text>` +
         `<text x="${(cx + 26).toFixed(1)}" y="${(cy + 37).toFixed(1)}" font-family="${escapeXml(theme.sans)}" font-size="10.5" fill="${theme.dim}">${escapeXml(truncateText(cd.t.schema || layer.label, 28))}</text>` +
@@ -256,9 +227,9 @@ export function buildExportSvg(
     `<?xml version="1.0" encoding="UTF-8"?>\n` +
     `<svg xmlns="http://www.w3.org/2000/svg" width="${width}" height="${height}" viewBox="0 0 ${width} ${height}">` +
     `<defs>` +
-    `<marker id="exp-arrow-muted" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6" markerHeight="6" orient="auto"><path d="M 0 1 L 8 5 L 0 9 z" fill="#71717a"/></marker>` +
+    `<marker id="exp-arrow-muted" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6" markerHeight="6" orient="auto"><path d="M 0 1 L 8 5 L 0 9 z" fill="${theme.dim}"/></marker>` +
     `<marker id="exp-arrow-up" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6" markerHeight="6" orient="auto"><path d="M 0 1 L 8 5 L 0 9 z" fill="${theme.up}"/></marker>` +
-    `<marker id="exp-arrow-down" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6" markerHeight="6" orient="auto"><path d="M 0 1 L 8 5 L 0 9 z" fill="${theme.accent}"/></marker>` +
+    `<marker id="exp-arrow-down" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6" markerHeight="6" orient="auto"><path d="M 0 1 L 8 5 L 0 9 z" fill="${theme.down}"/></marker>` +
     `</defs>` +
     `<rect width="${width}" height="${height}" fill="${theme.bg}"/>` +
     edgeSvg +

@@ -1,7 +1,7 @@
 import type { LayerSpec, TableNode } from './types';
 
 export const NODE_W = 268;
-export const COL_GAP = 440;
+export const COL_GAP = 400;
 export const ROW_GAP = 40;
 export const DEFAULT_VISIBLE_COLS = 10;
 

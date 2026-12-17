@@ -9,6 +9,7 @@ import {
   decodeShareHash,
   encodeSharePayload,
   getColGraph,
+  getLineageEndpoints,
   getDownstreamImpact,
   getEcommerceDataset,
   isTableVisible,
@@ -117,6 +118,32 @@ describe('Domain autoLayout, traversal, diff & exporters', () => {
     expect(impact.terminals).toHaveLength(2);
   });
 
+  it('lists distinct direct neighbors by table or by column for the lineage footer', () => {
+    const { edges } = normalizeModel(getEcommerceDataset());
+    const table = getLineageEndpoints(edges, 'fct_orders');
+    const column = getLineageEndpoints(edges, 'fct_orders', 'net_revenue_usd');
+    expect(table.down.map(item => item.node)).toEqual(['mart_rev']);
+    expect(column.up).toEqual([
+      { node: 'stg_orders', column: 'net_amount_local' },
+      { node: 'src_fx', column: 'usd_rate' }
+    ]);
+    expect(column.down).toEqual([
+      { node: 'mart_rev', column: 'total_revenue_usd' },
+      { node: 'mart_rev', column: 'avg_order_value_usd' }
+    ]);
+    expect(getLineageEndpoints(edges, null, undefined, 0).up).toEqual([
+      { node: edges[0].fromNode, column: edges[0].fromCol }
+    ]);
+  });
+
+  it('excludes isolated tables and cycles from the overview endpoints', () => {
+    const { edges } = normalizeModel({
+      tables: ['a', 'b', 'c', 'd', 'e'].map(id => ({ id, columns: ['id'] })),
+      edges: [{ from: 'a.id', to: 'b.id' }, { from: 'c.id', to: 'd.id' }, { from: 'd.id', to: 'c.id' }]
+    });
+    expect(getLineageEndpoints(edges, null)).toEqual({ up: [{ node: 'a' }], down: [{ node: 'b' }] });
+  });
+
   it('computes structural diff between baseline and updated diagram', () => {
     const base = normalizeModel(getEcommerceDataset());
     const curRaw = getEcommerceDataset();
@@ -149,8 +176,8 @@ describe('Domain autoLayout, traversal, diff & exporters', () => {
 
     const svgDark = buildExportSvg(m, hs, new Set(), false, 'dark');
     const svgLight = buildExportSvg(m, hs, new Set(), false, 'light');
-    expect(svgDark.svgString).toContain('#09090b');
-    expect(svgLight.svgString).toContain('#f5f3ee');
+    expect(svgDark.svgString).toContain('#12151A');
+    expect(svgLight.svgString).toContain('#F6F7F9');
 
     const payload = JSON.stringify({ ok: true, name: 'lineage' });
     const encoded = await encodeSharePayload(payload);

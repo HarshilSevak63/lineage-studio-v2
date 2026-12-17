@@ -3,7 +3,8 @@ import { useStore } from 'zustand';
 import {
   ChevronDown,
   Code2,
-  Command,
+  GitFork,
+  Network,
   Database,
   Download,
   Eye,
@@ -11,7 +12,7 @@ import {
   FileCode2,
   FileImage,
   FileUp,
-  GitBranch,
+  PanelRight,
   Image,
   Layers,
   Maximize2,
@@ -29,6 +30,8 @@ import {
   exportSvgAction,
   shareDiagramAction
 } from '../../core/export/browserExport';
+import logo from '../../../brand/lineage-studio.svg';
+import darkLogo from '../../../brand/lineage-studio-dark.svg';
 import { useLineageStore } from '../../store/useLineageStore';
 
 interface TopbarProps {
@@ -37,7 +40,9 @@ interface TopbarProps {
   onOpenMermaid: () => void;
 }
 
-export function PresetSelectorBar() {
+function ProjectPicker() {
+  const tableCount = useLineageStore(s => s.model.tables.length);
+  const edgeCount = useLineageStore(s => s.model.edges.length);
   const activePreset = useLineageStore(s => s.activePreset);
   const loadPreset = useLineageStore(s => s.loadPreset);
   const [presetMenuOpen, setPresetMenuOpen] = useState(false);
@@ -61,20 +66,20 @@ export function PresetSelectorBar() {
         : 'Custom Diagram';
 
   return (
-    <div className="z-20 flex h-10 shrink-0 items-center border-b border-[var(--border-hairline)] bg-[var(--bg-surface)] px-3.5">
-      <div ref={presetRef} className="relative">
-        <button
-          type="button"
-          id="btn-preset-dd"
-          onClick={() => setPresetMenuOpen(v => !v)}
-          className="inline-flex h-8 items-center gap-1.5 rounded-lg border border-[var(--border-hairline)] bg-[var(--bg-elevated)] px-2.5 text-xs font-medium text-[var(--text-primary)] hover:border-[var(--border-strong)]"
-        >
-          <span className="h-2 w-2 rounded-full bg-[var(--accent)]" />
-          <span className="max-w-[180px] truncate">{presetLabel}</span>
-          <ChevronDown className="h-3 w-3 text-[var(--text-muted)]" />
-        </button>
-        {presetMenuOpen && (
-          <div className="absolute left-0 top-[calc(100%+6px)] z-50 w-64 rounded-xl border border-[var(--border-strong)] bg-[var(--bg-elevated)] p-1.5 shadow-2xl">
+    <div className="studio-project relative" ref={presetRef}>
+      <button
+        type="button"
+        id="btn-preset-dd"
+        aria-expanded={presetMenuOpen}
+        onClick={() => setPresetMenuOpen(v => !v)}
+      >
+        <span className="project-name">{presetLabel} <ChevronDown size={13} /></span>
+        <span className="project-count">
+          {tableCount} {tableCount === 1 ? 'table' : 'tables'} · {edgeCount} {edgeCount === 1 ? 'connection' : 'connections'}
+        </span>
+      </button>
+      {presetMenuOpen && (
+          <div className="absolute left-0 top-[calc(100%+10px)] z-50 w-64 rounded-xl border border-[var(--border-strong)] bg-[var(--bg-elevated)] p-1.5 shadow-2xl">
             <button
               type="button"
               onClick={() => {
@@ -117,14 +122,15 @@ export function PresetSelectorBar() {
             </button>
           </div>
         )}
-      </div>
     </div>
   );
 }
 
 export function Topbar({ onOpenImport, onOpenConnect, onOpenMermaid }: TopbarProps) {
-  const tableCount = useLineageStore(s => s.model.tables.length);
-  const edgeCount = useLineageStore(s => s.model.edges.length);
+  const drawerOpen = useLineageStore(s => s.drawerOpen);
+  const setDrawerOpen = useLineageStore(s => s.setDrawerOpen);
+  const hasSelection = useLineageStore(s => s.selectedNodeId !== null || s.selectedEdgeIdx !== null);
+  const tracing = useLineageStore(s => s.selectedCol !== null);
   const editorOpen = useLineageStore(s => s.editorOpen);
   const editMode = useLineageStore(s => s.editMode);
   const theme = useLineageStore(s => s.theme);
@@ -158,259 +164,163 @@ export function Topbar({ onOpenImport, onOpenConnect, onOpenMermaid }: TopbarPro
     return () => document.removeEventListener('click', onDocClick);
   }, []);
 
+  function inspect() {
+    if (hasSelection) setDrawerOpen(!drawerOpen);
+    else setCommandPaletteOpen(true, 'table');
+  }
+
+  function overview() {
+    setSearchQuery('');
+    clearSelection();
+    requestFitView();
+  }
+
   return (
-    <header className="z-30 flex shrink-0 flex-wrap items-center justify-between gap-2 border-b border-[var(--border-hairline)] bg-[var(--bg-surface)] px-2 py-2 sm:h-12 sm:flex-nowrap sm:px-3.5 sm:py-0">
-      {/* Left: Brand, Code toggle */}
-      <div className="flex shrink-0 items-center gap-2">
-        <div className="hidden items-center gap-2 min-[370px]:flex">
-          <span className="grid h-7 w-7 shrink-0 place-items-center rounded-lg bg-[var(--accent-soft)] text-[var(--accent-text)] ring-1 ring-[var(--accent)]/30">
-            <GitBranch className="h-4 w-4" strokeWidth={1.75} />
-          </span>
-          <span className="hidden rounded-full border border-[var(--border-hairline)] bg-[var(--bg-elevated)] px-2 py-0.5 font-[var(--font-mono)] text-[10.5px] text-[var(--text-secondary)] xl:inline-block">
-            {tableCount}t · {edgeCount}e
-          </span>
-        </div>
-
-        <div className="mx-0.5 hidden h-4 w-px bg-[var(--border-hairline)] sm:block" />
-
-        <button
-          type="button"
-          id="btn-editor-toggle"
-          aria-label="Toggle source code workbench"
-          onClick={() => setEditorOpen(!editorOpen)}
-          className={`inline-flex h-8 items-center gap-1.5 rounded-lg border px-2.5 text-xs font-medium transition ${
-            editorOpen
-              ? 'border-[var(--accent)] bg-[var(--accent-soft)] text-[var(--accent-text)]'
-              : 'border-[var(--border-hairline)] bg-[var(--bg-elevated)] text-[var(--text-primary)] hover:border-[var(--border-strong)]'
-          }`}
-          title="Toggle source code workbench"
-        >
-          <Code2 className="h-3.5 w-3.5" />
-          <span className="hidden md:inline">Code</span>
-        </button>
-      </div>
-
-      {/* Center: Search + Command Palette */}
-      <div className="order-last flex min-w-0 basis-full items-center gap-1.5 sm:order-none sm:max-w-sm sm:flex-1">
-        <div className="relative min-w-0 flex-1">
-          <Search className="pointer-events-none absolute left-2.5 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-[var(--text-muted)]" />
+    <>
+      <header className="studio-header">
+        <img className="studio-logo" src={theme === 'dark' ? darkLogo : logo} alt="Lineage Studio" />
+        <ProjectPicker />
+        <div className="studio-search">
+          <Search size={16} />
           <input
             id="search-input"
             aria-label="Search tables or columns"
             type="text"
             value={searchQuery}
             onChange={e => setSearchQuery(e.target.value)}
-            placeholder="Search tables or columns..."
-            className="h-8 w-full rounded-lg border border-[var(--border-hairline)] bg-[var(--bg-elevated)] pl-8 pr-7 text-xs text-[var(--text-primary)] placeholder-[var(--text-muted)] outline-none transition focus:border-[var(--accent)]"
+            placeholder="Search"
           />
           {searchQuery && (
-            <button
-              type="button"
-              onClick={() => setSearchQuery('')}
-              className="absolute right-2 top-1/2 -translate-y-1/2 text-[var(--text-muted)] hover:text-[var(--text-primary)]"
-              aria-label="Clear search"
-            >
-              <X className="h-3.5 w-3.5" />
+            <button type="button" onClick={() => setSearchQuery('')} aria-label="Clear search">
+              <X size={15} />
             </button>
           )}
+          <button id="btn-cmd-palette" type="button" onClick={() => setCommandPaletteOpen(true)}
+            title="Open Command Palette (Ctrl+K)" aria-label="Open command palette">Ctrl K</button>
         </div>
-
-        <button
-          type="button"
-          id="btn-cmd-palette"
-          onClick={() => setCommandPaletteOpen(true)}
-          className="hidden h-8 items-center gap-1 rounded-lg border border-[var(--border-hairline)] bg-[var(--bg-elevated)] px-2 text-[11px] font-medium text-[var(--text-muted)] hover:border-[var(--border-strong)] hover:text-[var(--text-primary)] md:inline-flex"
-          title="Open Command Palette (Ctrl+K)"
-        >
-          <Command className="h-3 w-3" />
-          <span>K</span>
+        <button type="button" id="btn-editor-toggle" className="header-action"
+          aria-label="Toggle source code workbench" title="Toggle source code workbench"
+          aria-pressed={editorOpen} onClick={() => setEditorOpen(!editorOpen)}>
+          <Code2 size={17} /><span>Code</span>
         </button>
-      </div>
-
-      {/* Right: Actions */}
-      <div className="flex items-center gap-1.5">
-        <button
-          type="button"
-          onClick={() => setHideUnrelated(!hideUnrelated)}
-          className={`hidden h-8 shrink-0 items-center gap-1.5 whitespace-nowrap rounded-lg border px-2.5 text-xs font-medium lg:inline-flex ${
-            hideUnrelated
-              ? 'border-[var(--accent)]/40 bg-[var(--accent-soft)] text-[var(--accent-text)]'
-              : 'border-[var(--border-hairline)] bg-[var(--bg-elevated)] text-[var(--text-secondary)] hover:border-[var(--border-strong)]'
-          }`}
-          title="Hide unrelated nodes when isolating"
-        >
-          {hideUnrelated ? <EyeOff className="h-3.5 w-3.5" /> : <Eye className="h-3.5 w-3.5" />}
-          <span className="hidden xl:inline">Focus</span>
+        <button type="button" id="btn-theme-toggle" className="header-action"
+          onClick={() => setTheme()} title={theme === 'dark' ? 'Switch to light mode' : 'Switch to dark mode'}>
+          {theme === 'dark' ? <Sun size={18} /> : <Moon size={18} />}
         </button>
-
-        <button
-          type="button"
-          id="btn-show-all"
-          onClick={() => {
-            setSearchQuery('');
-            clearSelection();
-            requestFitView();
-          }}
-          className="hidden h-8 items-center gap-1 rounded-lg border border-[var(--border-hairline)] bg-[var(--bg-elevated)] px-2 text-xs font-medium text-[var(--text-primary)] hover:border-[var(--border-strong)] md:inline-flex"
-          title="Show all & fit diagram"
-        >
-          <Maximize2 className="h-3.5 w-3.5" />
-          <span className="hidden xl:inline">Fit</span>
+        <button type="button" id="btn-inspect" className="header-action primary"
+          aria-label="Inspect" title={hasSelection && drawerOpen ? 'Close inspector' : 'Inspect a table or column'}
+          aria-expanded={hasSelection && drawerOpen} onClick={inspect}>
+          <PanelRight size={16} /><span>Inspect</span>
         </button>
+      </header>
 
-        <button
-          type="button"
-          id="btn-progressive-toggle"
-          onClick={() => setProgressiveMode(!progressiveEnabled)}
-          className={`hidden h-8 shrink-0 items-center gap-1.5 whitespace-nowrap rounded-lg border px-2.5 text-xs font-medium lg:inline-flex ${
-            progressiveEnabled
-              ? 'border-[var(--accent)] bg-[var(--accent-soft)] text-[var(--accent-text)]'
-              : 'border-[var(--border-hairline)] bg-[var(--bg-elevated)] text-[var(--text-secondary)] hover:border-[var(--border-strong)]'
-          }`}
-          title="Step through layers progressively (+ Next Layer)"
-        >
-          <Layers className="h-3.5 w-3.5" />
-          <span className="hidden xl:inline">Step Layers</span>
-        </button>
-
-        <button
-          type="button"
-          id="btn-connect-open"
-          onClick={onOpenConnect}
-          className="inline-flex h-8 items-center gap-1.5 rounded-lg border border-[var(--border-hairline)] bg-[var(--bg-elevated)] px-2.5 text-xs font-medium text-[var(--text-primary)] hover:border-[var(--accent)] hover:text-[var(--accent-text)]"
-          title="Connect to SQL Server (SSMS), Snowflake, Databricks, or Azure Data Factory"
-        >
-          <Database className="h-3.5 w-3.5" />
-          <span className="hidden sm:inline">Connect</span>
-        </button>
-
-        <button
-          type="button"
-          id="btn-import-open"
-          onClick={onOpenImport}
-          className="inline-flex h-8 items-center gap-1.5 rounded-lg border border-[var(--border-hairline)] bg-[var(--bg-elevated)] px-2.5 text-xs font-medium text-[var(--text-primary)] hover:border-[var(--border-strong)]"
-          title="Import or merge SQL / dbt YAML / Manifest"
-        >
-          <FileUp className="h-3.5 w-3.5" />
-          <span className="hidden sm:inline">Import</span>
-        </button>
-
-        <button
-          type="button"
-          onClick={() => useLineageStore.temporal.getState().undo()}
-          disabled={pastLen === 0}
-          className="hidden h-8 w-8 items-center justify-center rounded-lg border border-[var(--border-hairline)] bg-[var(--bg-elevated)] text-[var(--text-primary)] hover:border-[var(--border-strong)] disabled:opacity-35 md:inline-flex"
-          title="Undo (Ctrl+Z)"
-        >
-          <Undo2 className="h-3.5 w-3.5" />
-        </button>
-        <button
-          type="button"
-          onClick={() => useLineageStore.temporal.getState().redo()}
-          disabled={futureLen === 0}
-          className="hidden h-8 w-8 items-center justify-center rounded-lg border border-[var(--border-hairline)] bg-[var(--bg-elevated)] text-[var(--text-primary)] hover:border-[var(--border-strong)] disabled:opacity-35 md:inline-flex"
-          title="Redo (Ctrl+Shift+Z)"
-        >
-          <Redo2 className="h-3.5 w-3.5" />
-        </button>
-
-        <div ref={exportRef} className="relative">
-          <button
-            type="button"
-            id="btn-export-dd"
-            onClick={() => setExportMenuOpen(v => !v)}
-            className="inline-flex h-8 items-center gap-1 rounded-lg border border-[var(--border-hairline)] bg-[var(--bg-elevated)] px-2.5 text-xs font-medium text-[var(--text-primary)] hover:border-[var(--border-strong)]"
-          >
-            <Download className="h-3.5 w-3.5" />
-            <span className="hidden lg:inline">Export</span>
-            <ChevronDown className="h-3 w-3 text-[var(--text-muted)]" />
+      <div className="workspace-tools" role="group" aria-label="Diagram controls">
+        <div className="tool-group views">
+          <button id="btn-show-all" type="button" title="Show all & fit diagram" onClick={overview}
+            aria-label="Overview" aria-pressed={!tracing}>
+            <Network /><span>Overview</span>
           </button>
-          {exportMenuOpen && (
-            <div className="absolute right-0 top-[calc(100%+6px)] z-50 w-52 rounded-xl border border-[var(--border-strong)] bg-[var(--bg-elevated)] p-1.5 shadow-2xl">
-              <button
-                type="button"
-                id="btn-export-svg"
-                onClick={() => {
-                  setExportMenuOpen(false);
-                  exportSvgAction();
-                }}
-                className="flex w-full items-center justify-between rounded-lg px-2.5 py-2 text-xs hover:bg-[var(--bg-surface)]"
-              >
-                <span className="flex items-center gap-2">
-                  <FileImage className="h-3.5 w-3.5 text-[var(--accent-text)]" />
-                  Vector Diagram
-                </span>
-                <span className="font-[var(--font-mono)] text-[10px] text-[var(--text-muted)]">.svg</span>
-              </button>
-              <button
-                type="button"
-                id="btn-export-png"
-                onClick={() => {
-                  setExportMenuOpen(false);
-                  exportPngAction();
-                }}
-                className="flex w-full items-center justify-between rounded-lg px-2.5 py-2 text-xs hover:bg-[var(--bg-surface)]"
-              >
-                <span className="flex items-center gap-2">
-                  <Image className="h-3.5 w-3.5 text-[var(--accent-text)]" />
-                  Hi-Res Image (2x)
-                </span>
-                <span className="font-[var(--font-mono)] text-[10px] text-[var(--text-muted)]">.png</span>
-              </button>
-              <button
-                type="button"
-                id="btn-export-mermaid"
-                onClick={() => {
-                  setExportMenuOpen(false);
-                  onOpenMermaid();
-                }}
-                className="flex w-full items-center justify-between rounded-lg px-2.5 py-2 text-xs hover:bg-[var(--bg-surface)]"
-              >
-                <span className="flex items-center gap-2">
-                  <FileCode2 className="h-3.5 w-3.5 text-[var(--accent-text)]" />
-                  Mermaid Flowchart
-                </span>
-                <span className="font-[var(--font-mono)] text-[10px] text-[var(--text-muted)]">.mmd</span>
-              </button>
-            </div>
-          )}
+          <button id="btn-trace" type="button" title="Trace a column" aria-label="Column trace"
+            aria-pressed={tracing} onClick={() => setCommandPaletteOpen(true, 'column')}>
+            <GitFork /><span>Column trace</span>
+          </button>
         </div>
-
-        <button
-          type="button"
-          id="btn-share"
-          onClick={() => void shareDiagramAction()}
-          className="inline-flex h-8 items-center gap-1.5 rounded-lg border border-[var(--border-hairline)] bg-[var(--bg-elevated)] px-2.5 text-xs font-medium text-[var(--text-primary)] hover:border-[var(--border-strong)]"
-          title="Copy shareable compressed URL (#d=...)"
-        >
-          <Share2 className="h-3.5 w-3.5" />
-          <span className="hidden xl:inline">Share</span>
-        </button>
-
-        <button
-          type="button"
-          id="btn-edit-mode"
-          onClick={() => setEditMode(!editMode)}
-          className={`inline-flex h-8 items-center gap-1.5 rounded-lg border px-2.5 text-xs font-medium transition ${
-            editMode
-              ? 'border-[var(--accent)] bg-[var(--accent)] text-white shadow-sm'
-              : 'border-[var(--border-hairline)] bg-[var(--bg-elevated)] text-[var(--text-primary)] hover:border-[var(--border-strong)]'
-          }`}
-        >
-          <Pencil className="h-3.5 w-3.5" />
-          <span className="hidden sm:inline">{editMode ? 'Editing' : 'Edit'}</span>
-        </button>
-
-        <button
-          type="button"
-          id="btn-theme-toggle"
-          onClick={() => setTheme()}
-          className="inline-flex h-8 w-8 items-center justify-center rounded-lg border border-[var(--border-hairline)] bg-[var(--bg-elevated)] text-[var(--text-primary)] hover:border-[var(--border-strong)]"
-          title={theme === 'dark' ? 'Switch to Warm Alabaster (Light)' : 'Switch to Obsidian Carbon (Dark)'}
-        >
-          {theme === 'dark' ? <Sun className="h-3.5 w-3.5" /> : <Moon className="h-3.5 w-3.5" />}
-        </button>
+        <div className="tool-group view-options">
+          <button type="button" onClick={() => setHideUnrelated(!hideUnrelated)}
+            aria-pressed={hideUnrelated} aria-label="Focus" title="Hide unrelated nodes when isolating">
+            {hideUnrelated ? <EyeOff /> : <Eye />}<span>Focus</span>
+          </button>
+          <button type="button" onClick={requestFitView} title="Fit visible graph to canvas" aria-label="Fit">
+            <Maximize2 /><span>Fit</span>
+          </button>
+          <button type="button" id="btn-progressive-toggle" onClick={() => setProgressiveMode(!progressiveEnabled)}
+            aria-pressed={progressiveEnabled} title="Step through layers progressively (+ Next Layer)" aria-label="Step Layers">
+            <Layers /><span>Step Layers</span>
+          </button>
+        </div>
+        <div className="trace-legend" aria-label="Trace colors">
+          <span>Upstream</span><span>Selected</span><span>Downstream</span>
+        </div>
+        <div className="tool-group history-tools">
+          <button type="button" onClick={() => useLineageStore.temporal.getState().undo()}
+            disabled={pastLen === 0} title="Undo (Ctrl+Z)"><Undo2 /></button>
+          <button type="button" onClick={() => useLineageStore.temporal.getState().redo()}
+            disabled={futureLen === 0} title="Redo (Ctrl+Shift+Z)"><Redo2 /></button>
+        </div>
+        <div className="tool-group file-tools">
+          <button type="button" id="btn-connect-open" onClick={onOpenConnect}
+            aria-label="Connect" title="Connect to SQL Server (SSMS), Snowflake, Databricks, or Azure Data Factory">
+            <Database /><span>Connect</span>
+          </button>
+          <button type="button" id="btn-import-open" onClick={onOpenImport}
+            aria-label="Import" title="Import or merge SQL / dbt YAML / Manifest">
+            <FileUp /><span>Import</span>
+          </button>
+          <div ref={exportRef} className="relative">
+            <button type="button" id="btn-export-dd" onClick={() => setExportMenuOpen(v => !v)}
+              aria-label="Export" title="Export" aria-expanded={exportMenuOpen}>
+              <Download /><span>Export</span><ChevronDown className="export-chevron" />
+            </button>
+            {exportMenuOpen && (
+              <div className="absolute right-0 top-[calc(100%+6px)] z-50 w-52 rounded-xl border border-[var(--border-strong)] bg-[var(--bg-elevated)] p-1.5 shadow-2xl">
+                <button
+                  type="button"
+                  id="btn-export-svg"
+                  onClick={() => {
+                    setExportMenuOpen(false);
+                    exportSvgAction();
+                  }}
+                  className="flex w-full items-center justify-between rounded-lg px-2.5 py-2 text-xs hover:bg-[var(--bg-surface)]"
+                >
+                  <span className="flex items-center gap-2">
+                    <FileImage className="h-3.5 w-3.5 text-[var(--accent-text)]" />
+                    Vector Diagram
+                  </span>
+                  <span className="font-[var(--font-mono)] text-[10px] text-[var(--text-muted)]">.svg</span>
+                </button>
+                <button
+                  type="button"
+                  id="btn-export-png"
+                  onClick={() => {
+                    setExportMenuOpen(false);
+                    exportPngAction();
+                  }}
+                  className="flex w-full items-center justify-between rounded-lg px-2.5 py-2 text-xs hover:bg-[var(--bg-surface)]"
+                >
+                  <span className="flex items-center gap-2">
+                    <Image className="h-3.5 w-3.5 text-[var(--accent-text)]" />
+                    Hi-Res Image (2x)
+                  </span>
+                  <span className="font-[var(--font-mono)] text-[10px] text-[var(--text-muted)]">.png</span>
+                </button>
+                <button
+                  type="button"
+                  id="btn-export-mermaid"
+                  onClick={() => {
+                    setExportMenuOpen(false);
+                    onOpenMermaid();
+                  }}
+                  className="flex w-full items-center justify-between rounded-lg px-2.5 py-2 text-xs hover:bg-[var(--bg-surface)]"
+                >
+                  <span className="flex items-center gap-2">
+                    <FileCode2 className="h-3.5 w-3.5 text-[var(--accent-text)]" />
+                    Mermaid Flowchart
+                  </span>
+                  <span className="font-[var(--font-mono)] text-[10px] text-[var(--text-muted)]">.mmd</span>
+                </button>
+              </div>
+            )}
+          </div>
+          <button type="button" id="btn-share" onClick={() => void shareDiagramAction()}
+            title="Copy shareable compressed URL (#d=...)" aria-label="Share">
+            <Share2 /><span>Share</span>
+          </button>
+          <button type="button" id="btn-edit-mode" onClick={() => setEditMode(!editMode)}
+            aria-label={editMode ? 'Editing' : 'Edit'} aria-pressed={editMode} title="Toggle edit mode">
+            <Pencil /><span>{editMode ? 'Editing' : 'Edit'}</span>
+          </button>
+        </div>
       </div>
-    </header>
+    </>
   );
 }

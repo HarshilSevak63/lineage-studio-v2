@@ -5,6 +5,10 @@ import {
   ChevronDown,
   ChevronUp,
   Database,
+  CalendarDays,
+  Hash,
+  KeyRound,
+  Type,
   Info,
   Plus,
   Trash2,
@@ -12,7 +16,6 @@ import {
 } from 'lucide-react';
 import {
   ensureReadableColor,
-  getCardContrastPalette,
   getKeyColumns,
   getVisibleColumnsForTable,
   mixHex,
@@ -21,6 +24,7 @@ import {
   type ColumnViewMode,
   type TableNode as CoreTableNode
 } from '../../core';
+import { diagramTheme } from '../../core/theme';
 import { useLineageStore } from '../../store/useLineageStore';
 
 export interface TableNodeData extends Record<string, unknown> {
@@ -142,68 +146,36 @@ export const TableNodeCard = memo(function TableNodeCard({ data }: NodeProps<Tab
   const isDimmed = focusState === 'dimmed';
 
   const platformMeta = table.platform ? PLATFORM_META[table.platform] : undefined;
-  const accentColor = platformMeta?.color || layerColor;
-
-  const { cardBg, headerBg, borderHex, iconBgHex, cardPalette, headerPalette, platformBadgeBg, platformBadgeText } =
-    useMemo(() => {
-      const baseSurface = theme === 'dark' ? '#111114' : '#ffffff';
-      const baseElevated = theme === 'dark' ? '#18181b' : '#faf8f4';
-      const baseBorder = theme === 'dark' ? '#27272a' : '#d4d0c8';
-      const cBg = mixHex(layerColor, baseSurface, 5);
-      const hBg = mixHex(layerColor, baseElevated, 14);
-      const bHex = mixHex(layerColor, baseBorder, 45);
-      const iBg = mixHex(accentColor, hBg, 16);
-      const themeAccent = theme === 'dark' ? '#34d399' : '#047857';
-      const cPal = getCardContrastPalette(cBg, themeAccent);
-      const hPal = getCardContrastPalette(hBg, themeAccent);
-      const pBg = platformMeta ? mixHex(platformMeta.color, baseSurface, 18) : '';
-      const pTxt = platformMeta ? ensureReadableColor(platformMeta.color, pBg, 4.5) : '';
-      return {
-        cardBg: cBg,
-        headerBg: hBg,
-        borderHex: bHex,
-        iconBgHex: iBg,
-        cardPalette: cPal,
-        headerPalette: hPal,
-        platformBadgeBg: pBg,
-        platformBadgeText: pTxt
-      };
-    }, [theme, layerColor, accentColor, platformMeta]);
-
+  const colors = diagramTheme[theme];
+  const platformBadgeBg = platformMeta && mixHex(platformMeta.color, colors.panel, 16);
+  const platformBadgeText = platformMeta && platformBadgeBg && ensureReadableColor(platformMeta.color, platformBadgeBg, 4.5);
+  const iconColor = isFocus ? colors.accentText : isRelated && downCols.length ? colors.down : colors.up;
   const cardStyle: CSSProperties = {
     width: NODE_W,
     contain: 'layout style',
-    ['--layer-color' as string]: layerColor,
-    background: cardBg,
-    color: cardPalette.primary,
-    borderColor: isFocus ? 'var(--trace-up)' : isRelated ? layerColor : borderHex,
-    ...(isFocus
-      ? { boxShadow: `0 0 0 3px ${mixHex('#f59e0b', cardBg, 25)}` }
-      : isRelated
-        ? { boxShadow: `0 0 0 2px ${mixHex(layerColor, cardBg, 25)}` }
-        : {})
+    borderColor: isRelated ? mixHex(iconColor, colors.border, 40) : undefined
   };
 
-  const diffRingClass =
+  const diffOutlineClass =
     diffStatus === 'added'
-      ? 'ring-2 ring-emerald-500/80'
+      ? 'outline-2 outline-emerald-500/80'
       : diffStatus === 'removed'
-        ? 'ring-2 ring-rose-500/80 opacity-75'
+        ? 'outline-2 outline-rose-500/80 opacity-75'
         : diffStatus === 'changed'
-          ? 'ring-2 ring-amber-500/80'
+          ? 'outline-2 outline-amber-500/80'
           : '';
 
   const assetTypeLabel = (table.materialization || layerLabel || 'TABLE').toUpperCase();
-  const subtitlePath = table.schema ? `${table.schema} / ${table.name}` : layerLabel;
+  const subtitlePath = table.schema || layerLabel;
   const showFooter = table.cols.length > 0;
   const hasVisibleBody = visibleCols.length > 0 || editMode;
 
   return (
     <div
       style={cardStyle}
-      className={`relative rounded-xl border text-[var(--text-primary)] ${
+      className={`lineage-card relative border ${isFocus ? 'is-focused' : ''} ${
         isDimmed ? 'opacity-20' : 'opacity-100'
-      } ${diffRingClass}`}
+      } ${diffOutlineClass}`}
       onMouseEnter={hoverDisabled ? undefined : () => setHoveredNode(table.id)}
       onMouseLeave={hoverDisabled ? undefined : () => setHoveredNode(null)}
     >
@@ -221,7 +193,7 @@ export const TableNodeCard = memo(function TableNodeCard({ data }: NodeProps<Tab
         className="!h-2 !w-2 !border-0 !bg-transparent !opacity-0"
       />
 
-      {/* Floating top-right status / layer pill (Atlan-style) */}
+      {/* Floating top-right status / layer pill */}
       <div
         className="ln-card-chrome nodrag absolute -top-3 right-2.5 z-10 flex items-center gap-1.5 rounded-full border border-[var(--border-strong)] bg-[var(--bg-elevated)] px-2.5 py-0.5 text-[10px] font-medium"
         onClick={e => e.stopPropagation()}
@@ -233,7 +205,7 @@ export const TableNodeCard = memo(function TableNodeCard({ data }: NodeProps<Tab
         >
           <input
             type="color"
-            value={layerColor.startsWith('#') ? layerColor : '#10b981'}
+            value={layerColor.startsWith('#') ? layerColor : colors.accent}
             onChange={e => setLayerColor(table.layer, e.target.value)}
             className="absolute inset-0 h-full w-full cursor-pointer opacity-0"
           />
@@ -332,15 +304,12 @@ export const TableNodeCard = memo(function TableNodeCard({ data }: NodeProps<Tab
         </div>
       )}
 
-      {/* Card Header (Atlan-style clean layout) */}
+      {/* Card Header */}
       <div
-        className={`px-3.5 pb-2.5 pt-3.5 ${showFooter || hasVisibleBody ? 'rounded-t-[11px]' : 'rounded-[11px]'} ${
+        className={`px-3.5 pb-2.5 pt-3.5 ${showFooter || hasVisibleBody ? 'rounded-t-[18px]' : 'rounded-[18px]'} ${
           lockedDrag ? 'cursor-pointer' : 'custom-drag-handle cursor-grab active:cursor-grabbing'
         }`}
-        style={{
-          background: headerBg,
-          color: headerPalette.primary
-        }}
+        style={{ background: colors.panel2 }}
         onClick={e => {
           e.stopPropagation();
           selectNode(table.id);
@@ -351,7 +320,7 @@ export const TableNodeCard = memo(function TableNodeCard({ data }: NodeProps<Tab
           <div className="flex min-w-0 items-center gap-1.5">
             <span
               className="truncate font-[var(--font-mono)] text-[9.5px] font-semibold uppercase tracking-wider"
-              style={{ color: headerPalette.muted }}
+              style={{ color: colors.dim }}
             >
               {assetTypeLabel}
             </span>
@@ -385,13 +354,13 @@ export const TableNodeCard = memo(function TableNodeCard({ data }: NodeProps<Tab
         {/* Main title row: Platform icon + Bold table name + Verified/Info icon */}
         <div className="mt-1 flex items-center gap-1.5">
           <span
-            className="grid h-4 w-4 shrink-0 place-items-center rounded"
+            className="grid h-6 w-6 shrink-0 place-items-center rounded-lg"
             style={{
-              background: iconBgHex,
-              color: ensureReadableColor(accentColor, headerBg, 4.5)
+              background: mixHex(iconColor, colors.panel2, 12),
+              color: iconColor
             }}
           >
-            <Database className="h-3 w-3" />
+            <Database size={14} />
           </span>
           <button
             type="button"
@@ -399,8 +368,8 @@ export const TableNodeCard = memo(function TableNodeCard({ data }: NodeProps<Tab
               e.stopPropagation();
               setPinnedTooltipNode(pinned ? null : table.id);
             }}
-            className="nodrag min-w-0 truncate text-left text-[13px] font-bold tracking-tight hover:underline"
-            style={{ color: headerPalette.accent }}
+            className="nodrag min-w-0 truncate text-left text-[15px] font-bold tracking-tight hover:underline"
+            style={{ color: colors.text }}
             title="Click for table meaning"
           >
             {table.name}
@@ -412,7 +381,7 @@ export const TableNodeCard = memo(function TableNodeCard({ data }: NodeProps<Tab
               setPinnedTooltipNode(pinned ? null : table.id);
             }}
             className="nodrag shrink-0 rounded-full p-0.5 hover:bg-[var(--bg-surface)]"
-            style={{ color: table.meaning ? headerPalette.accent : headerPalette.muted }}
+            style={{ color: table.meaning ? iconColor : colors.dim }}
             title="Table description & metadata"
           >
             {table.meaning ? <BadgeCheck className="h-3.5 w-3.5" /> : <Info className="h-3 w-3" />}
@@ -421,18 +390,18 @@ export const TableNodeCard = memo(function TableNodeCard({ data }: NodeProps<Tab
 
         {/* Subtitle path & optional tags */}
         <div
-          className="mt-0.5 truncate pl-[22px] text-[10.5px]"
-          style={{ color: headerPalette.muted }}
+          className="mt-0.5 truncate pl-[31px] text-[10.5px]"
+          style={{ color: colors.dim }}
         >
           {subtitlePath}
         </div>
         {table.tags?.length > 0 && (
-          <div className="ln-card-chrome mt-1.5 flex flex-wrap gap-1 pl-[22px]">
+          <div className="ln-card-chrome mt-1.5 flex flex-wrap gap-1 pl-[31px]">
             {table.tags.slice(0, 2).map(tag => (
               <span
                 key={tag}
                 className="rounded border border-[var(--border-hairline)] bg-[var(--bg-surface)] px-1 py-px font-[var(--font-mono)] text-[8.5px]"
-                style={{ color: cardPalette.secondary }}
+                style={{ color: colors.secondary }}
               >
                 #{tag}
               </span>
@@ -459,11 +428,11 @@ export const TableNodeCard = memo(function TableNodeCard({ data }: NodeProps<Tab
               'border-transparent hover:bg-[var(--bg-elevated)] hover:border-[var(--border-hairline)]';
             if (isSel) {
               rowTone =
-                'bg-[var(--accent)] border-[var(--accent)] text-white font-semibold shadow-sm';
+                'bg-[var(--accent)] border-[var(--accent)] text-[var(--on-accent)] font-semibold shadow-sm';
             } else if (isUp) {
-              rowTone = 'bg-amber-500/15 border-amber-500/45 text-[var(--trace-up-text)]';
+              rowTone = 'bg-[var(--trace-up-soft)] border-transparent text-[var(--trace-up)] font-semibold';
             } else if (isDown) {
-              rowTone = 'bg-cyan-500/15 border-cyan-500/45 text-[var(--trace-down-text)]';
+              rowTone = 'bg-[var(--trace-down-soft)] border-transparent text-[var(--trace-down)] font-semibold';
             } else if (isAct) {
               rowTone = 'bg-[var(--bg-elevated)] border-[var(--border-hairline)]';
             }
@@ -475,13 +444,16 @@ export const TableNodeCard = memo(function TableNodeCard({ data }: NodeProps<Tab
                 ? `${ins ? `←${ins}` : ''}${ins && outs ? ' ' : ''}${outs ? `${outs}→` : ''}`
                 : '';
 
+            const ColumnIcon = col.isPk || col.isFk ? KeyRound
+              : /date|time/i.test(col.dataType || col.name) ? CalendarDays
+              : /char|text|str/i.test(col.dataType || '') ? Type : Hash;
             const useCardRowText = !isSel && !isUp && !isDown;
 
             return (
               <div
                 key={col.name}
-                style={useCardRowText ? { color: cardPalette.primary } : undefined}
-                className={`nodrag group relative flex items-center justify-between gap-1.5 rounded-md border px-2 py-1 text-[11px] transition ${rowTone} ${
+                style={useCardRowText ? { color: colors.secondary } : undefined}
+                className={`nodrag group relative flex items-center justify-between gap-1.5 rounded-md border px-2 py-1 text-[12px] transition ${rowTone} ${
                   isExtraRevealed ? 'border-dashed' : ''
                 } cursor-pointer`}
                 onClick={e => {
@@ -498,14 +470,15 @@ export const TableNodeCard = memo(function TableNodeCard({ data }: NodeProps<Tab
                     editMode ? '!opacity-85 hover:!scale-125' : '!opacity-0 group-hover:!opacity-60'
                   }`}
                 />
-                <span className="flex min-w-0 flex-1 items-center gap-1 truncate font-[var(--font-mono)]">
+                <span className="flex min-w-0 flex-1 items-center gap-1 truncate">
+                  <ColumnIcon size={12} className="mr-0.5 shrink-0" />
                   {col.isPk && (
-                    <span className="shrink-0 rounded bg-amber-500/20 px-1 text-[8.5px] font-bold text-amber-400">
+                    <span className="shrink-0 rounded bg-current/10 px-1 text-[8.5px] font-bold">
                       PK
                     </span>
                   )}
                   {!col.isPk && col.isFk && (
-                    <span className="shrink-0 rounded bg-sky-500/20 px-1 text-[8.5px] font-bold text-sky-400">
+                    <span className="shrink-0 rounded bg-current/10 px-1 text-[8.5px] font-bold">
                       FK
                     </span>
                   )}
@@ -514,9 +487,9 @@ export const TableNodeCard = memo(function TableNodeCard({ data }: NodeProps<Tab
                 <span className="flex shrink-0 items-center gap-1">
                   {col.dataType && (
                     <span
-                      style={isSel ? undefined : { color: cardPalette.muted }}
+                      style={isSel ? undefined : { color: colors.dim }}
                       className={`max-w-[74px] truncate font-[var(--font-mono)] text-[9px] ${
-                        isSel ? 'text-white/80' : ''
+                        isSel ? 'opacity-90' : ''
                       }`}
                       title={col.dataType}
                     >
@@ -527,7 +500,7 @@ export const TableNodeCard = memo(function TableNodeCard({ data }: NodeProps<Tab
                     <span
                       className={`rounded px-1 font-[var(--font-mono)] text-[9.5px] ${
                         isSel
-                          ? 'bg-white/20 text-white'
+                          ? 'bg-current/10'
                           : 'bg-[var(--bg-elevated)] text-[var(--text-muted)]'
                       }`}
                     >
@@ -588,7 +561,7 @@ export const TableNodeCard = memo(function TableNodeCard({ data }: NodeProps<Tab
                   />
                   <button
                     type="submit"
-                    className="h-6 rounded bg-[var(--accent)] px-1.5 text-[10.5px] font-semibold text-white"
+                    className="h-6 rounded bg-[var(--accent)] px-1.5 text-[10.5px] font-semibold text-[var(--on-accent)]"
                   >
                     Add
                   </button>
@@ -610,8 +583,8 @@ export const TableNodeCard = memo(function TableNodeCard({ data }: NodeProps<Tab
       {/* Card Footer: 3-stage disclosure ("view columns v" -> PK/FK -> "+N more columns v" -> "hide columns ^") */}
       {showFooter && (
         <div
-          className="ln-card-chrome relative flex items-center justify-between gap-2 rounded-b-[11px] border-t border-[var(--border-hairline)] px-3 py-1.5 text-[11px]"
-          style={{ background: cardBg, color: cardPalette.primary }}
+          className="ln-card-chrome relative flex items-center justify-between gap-2 rounded-b-[18px] border-t border-[var(--border-hairline)] px-3 py-1.5 text-[11px]"
+          style={{ color: colors.secondary }}
         >
           {colMode === 'collapsed' && (
             <button
@@ -621,13 +594,13 @@ export const TableNodeCard = memo(function TableNodeCard({ data }: NodeProps<Tab
                 advanceNodeColMode(table.id);
               }}
               className="nodrag flex w-full items-center justify-between font-medium hover:underline"
-              style={{ color: cardPalette.accent }}
+              style={{ color: colors.accentText }}
             >
               <span className="inline-flex items-center gap-1">
                 <span>view columns</span>
                 <ChevronDown className="h-3.5 w-3.5" />
               </span>
-              <span className="font-[var(--font-mono)] text-[10px]" style={{ color: cardPalette.muted }}>
+              <span className="font-[var(--font-mono)] text-[10px]" style={{ color: colors.dim }}>
                 {hasKeys ? `${keyCols.length} keys · ${table.cols.length}` : `${table.cols.length}`}
               </span>
             </button>
@@ -643,13 +616,13 @@ export const TableNodeCard = memo(function TableNodeCard({ data }: NodeProps<Tab
                     advanceNodeColMode(table.id);
                   }}
                   className="nodrag inline-flex items-center gap-1 font-medium hover:underline"
-                  style={{ color: cardPalette.accent }}
+                  style={{ color: colors.accentText }}
                 >
                   <span>+{hiddenCols.length} more columns</span>
                   <ChevronDown className="h-3.5 w-3.5" />
                 </button>
               ) : (
-                <span className="font-[var(--font-mono)] text-[10px]" style={{ color: cardPalette.muted }}>
+                <span className="font-[var(--font-mono)] text-[10px]" style={{ color: colors.dim }}>
                   PK / FK columns
                 </span>
               )}
@@ -660,7 +633,7 @@ export const TableNodeCard = memo(function TableNodeCard({ data }: NodeProps<Tab
                   collapseNodeCols(table.id);
                 }}
                 className="nodrag inline-flex items-center gap-0.5 text-[10.5px] hover:opacity-80"
-                style={{ color: cardPalette.muted }}
+                style={{ color: colors.dim }}
               >
                 <span>hide</span>
                 <ChevronUp className="h-3 w-3" />
@@ -676,13 +649,13 @@ export const TableNodeCard = memo(function TableNodeCard({ data }: NodeProps<Tab
                 collapseNodeCols(table.id);
               }}
               className="nodrag flex w-full items-center justify-between font-medium hover:underline"
-              style={{ color: cardPalette.accent }}
+              style={{ color: colors.accentText }}
             >
               <span className="inline-flex items-center gap-1">
                 <span>hide columns</span>
                 <ChevronUp className="h-3.5 w-3.5" />
               </span>
-              <span className="font-[var(--font-mono)] text-[10px]" style={{ color: cardPalette.muted }}>
+              <span className="font-[var(--font-mono)] text-[10px]" style={{ color: colors.dim }}>
                 {table.cols.length} shown
               </span>
             </button>

@@ -79,6 +79,7 @@ export interface LineageStoreState {
   minimapCollapsed: boolean;
   legendOpen: boolean;
   commandPaletteOpen: boolean;
+  paletteScope: 'all' | 'table' | 'column';
   shareModalUrl: string | null;
   progressiveEnabled: boolean;
   revealedMaxTier: number;
@@ -132,7 +133,7 @@ export interface LineageStoreState {
   setDrawerOpen: (open: boolean) => void;
   setMinimapCollapsed: (collapsed: boolean) => void;
   setLegendOpen: (open: boolean) => void;
-  setCommandPaletteOpen: (open: boolean) => void;
+  setCommandPaletteOpen: (open: boolean, scope?: LineageStoreState['paletteScope']) => void;
   setShareModalUrl: (url: string | null) => void;
   setProgressiveMode: (enabled: boolean) => void;
   revealNextTier: () => void;
@@ -322,6 +323,7 @@ export const useLineageStore = create<LineageStoreState>()(
         minimapCollapsed: false,
         legendOpen: false,
         commandPaletteOpen: false,
+        paletteScope: 'all',
         shareModalUrl: null,
         toast: null,
         initialized: false,
@@ -828,7 +830,7 @@ export const useLineageStore = create<LineageStoreState>()(
         setDrawerOpen: open => set({ drawerOpen: open }),
         setMinimapCollapsed: collapsed => set({ minimapCollapsed: collapsed }),
         setLegendOpen: open => set({ legendOpen: open }),
-        setCommandPaletteOpen: open => set({ commandPaletteOpen: open }),
+        setCommandPaletteOpen: (open, scope = 'all') => set({ commandPaletteOpen: open, paletteScope: scope }),
         setShareModalUrl: url => set({ shareModalUrl: url }),
         setProgressiveMode: enabled => {
           const tiers = get().model.tables.map(t => getTableEffectiveTier(t));

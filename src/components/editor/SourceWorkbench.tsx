@@ -156,7 +156,7 @@ export function SourceWorkbench({ onOpenImport, onOpenDiff }: SourceWorkbenchPro
             type="button"
             id="btn-apply-source"
             onClick={() => applySourceText()}
-            className="inline-flex h-7 items-center gap-1 rounded-lg bg-[var(--accent)] px-2.5 text-xs font-semibold text-white transition hover:brightness-110"
+            className="inline-flex h-7 items-center gap-1 rounded-lg bg-[var(--accent)] px-2.5 text-xs font-semibold text-[var(--on-accent)] transition hover:brightness-110"
             title="Parse and render diagram (Ctrl+Enter)"
           >
             <Play className="h-3 w-3" />

@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { useCallback, useEffect, useMemo, useState } from 'react';
 import {
   applyNodeChanges,
   Background,
@@ -7,7 +7,6 @@ import {
   type NodeChange,
   ReactFlow,
   ReactFlowProvider,
-  useOnViewportChange,
   useReactFlow,
   useStore
 } from '@xyflow/react';
@@ -52,7 +51,8 @@ interface LineageCanvasInnerProps {
 }
 
 function LineageCanvasInner({ onOpenAddTable }: LineageCanvasInnerProps) {
-  const [lowDetailZoom, setLowDetailZoom] = useState(false);
+  // Leave the viewport callback to the minimap and subscribe only to threshold changes.
+  const lowDetailZoom = useStore(s => s.transform[2] < 0.42);
 
   const rawModel = useLineageStore(s => s.model);
   const diffState = useLineageStore(s => s.diffState);
@@ -496,12 +496,18 @@ function LineageCanvasInner({ onOpenAddTable }: LineageCanvasInnerProps) {
         <svg style={{ position: 'absolute', width: 0, height: 0 }}>
           <defs>
             <marker id="arrow-muted" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse">
-              <path d="M 0 1 L 8 5 L 0 9 z" fill="#71717a" />
+              <path d="M 0 1 L 8 5 L 0 9 z" fill="var(--text-muted)" />
             </marker>
             <marker id="arrow-up" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse">
-              <path d="M 0 1 L 8 5 L 0 9 z" fill="#f59e0b" />
+              <path d="M 0 1 L 8 5 L 0 9 z" fill="var(--trace-up)" />
             </marker>
             <marker id="arrow-down" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse">
+              <path d="M 0 1 L 8 5 L 0 9 z" fill="var(--trace-down)" />
+            </marker>
+            <marker id="arrow-selected" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse">
+              <path d="M 0 1 L 8 5 L 0 9 z" fill="var(--accent)" />
+            </marker>
+            <marker id="arrow-added" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse">
               <path d="M 0 1 L 8 5 L 0 9 z" fill="#10b981" />
             </marker>
             <marker id="arrow-removed" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse">
@@ -510,7 +516,7 @@ function LineageCanvasInner({ onOpenAddTable }: LineageCanvasInnerProps) {
           </defs>
         </svg>
 
-        <Background variant={BackgroundVariant.Dots} gap={22} size={1} color="var(--bg-grid)" />
+        <Background variant={BackgroundVariant.Dots} gap={18} size={1} color="var(--bg-grid)" />
 
         {/* Bottom-Right Detailed Canvas Minimap */}
         <div className="pointer-events-auto absolute bottom-16 right-4 z-20 sm:bottom-4">
@@ -521,7 +527,6 @@ function LineageCanvasInner({ onOpenAddTable }: LineageCanvasInnerProps) {
             containerSize={{ width: flowWidth, height: flowHeight }}
           />
         </div>
-        <ViewportLodSync onLowDetailChange={setLowDetailZoom} />
       </ReactFlow>
 
       {/* Top Isolation / Diff HUD Bar */}
@@ -584,7 +589,7 @@ function LineageCanvasInner({ onOpenAddTable }: LineageCanvasInnerProps) {
                         onClick={() => setMaxHops(h)}
                         className={`px-2 py-0.5 font-[var(--font-mono)] transition ${
                           maxHops === h
-                            ? 'bg-[var(--accent)] font-semibold text-white'
+                            ? 'bg-[var(--accent)] font-semibold text-[var(--on-accent)]'
                             : 'text-[var(--text-secondary)] hover:bg-[var(--bg-elevated)]'
                         }`}
                       >
@@ -709,11 +714,11 @@ function LineageCanvasInner({ onOpenAddTable }: LineageCanvasInnerProps) {
               <div className="my-2 border-t border-[var(--border-hairline)]" />
               <div className="space-y-1 text-[10.5px] text-[var(--text-muted)]">
                 <div className="flex items-center gap-2">
-                  <span className="h-0.5 w-4 rounded bg-amber-500" />
+                  <span className="h-0.5 w-4 rounded bg-[var(--trace-up)]" />
                   <span>Upstream flow</span>
                 </div>
                 <div className="flex items-center gap-2">
-                  <span className="h-0.5 w-4 rounded bg-cyan-500" />
+                  <span className="h-0.5 w-4 rounded bg-[var(--trace-down)]" />
                   <span>Downstream flow</span>
                 </div>
                 <div className="flex items-center gap-2">
@@ -771,7 +776,7 @@ function LineageCanvasInner({ onOpenAddTable }: LineageCanvasInnerProps) {
             type="button"
             id="btn-add-table"
             onClick={onOpenAddTable}
-            className="inline-flex items-center gap-1 rounded-lg bg-[var(--accent)] px-2.5 py-1 text-[11px] font-semibold text-white hover:brightness-110"
+            className="inline-flex items-center gap-1 rounded-lg bg-[var(--accent)] px-2.5 py-1 text-[11px] font-semibold text-[var(--on-accent)] hover:brightness-110"
           >
             <Plus className="h-3 w-3" /> Add Table
           </button>
@@ -799,7 +804,7 @@ function LineageCanvasInner({ onOpenAddTable }: LineageCanvasInnerProps) {
               type="button"
               id="btn-reveal-next-layer"
               onClick={revealNextTier}
-              className="inline-flex h-7 items-center gap-1 rounded-lg bg-[var(--accent)] px-2.5 text-xs font-semibold text-white transition hover:brightness-110"
+              className="inline-flex h-7 items-center gap-1 rounded-lg bg-[var(--accent)] px-2.5 text-xs font-semibold text-[var(--on-accent)] transition hover:brightness-110"
             >
               <Plus className="h-3.5 w-3.5" />
               <span>
@@ -878,18 +883,4 @@ export function LineageCanvas({ onOpenAddTable }: { onOpenAddTable: () => void }
       <LineageCanvasInner onOpenAddTable={onOpenAddTable} />
     </ReactFlowProvider>
   );
-}
-
-function ViewportLodSync({ onLowDetailChange }: { onLowDetailChange: (low: boolean) => void }) {
-  const lastLowRef = useRef<boolean | null>(null);
-  useOnViewportChange({
-    onChange: vp => {
-      const nextLow = vp.zoom < 0.42;
-      if (lastLowRef.current !== nextLow) {
-        lastLowRef.current = nextLow;
-        onLowDetailChange(nextLow);
-      }
-    }
-  });
-  return null;
 }

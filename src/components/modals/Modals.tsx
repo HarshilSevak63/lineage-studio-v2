@@ -335,7 +335,7 @@ export function ImportModal({
               type="button"
               id="btn-import-merge"
               onClick={runMerge}
-              className="inline-flex h-8 items-center gap-1.5 rounded-lg bg-[var(--accent)] px-3.5 text-xs font-semibold text-white hover:brightness-110"
+              className="inline-flex h-8 items-center gap-1.5 rounded-lg bg-[var(--accent)] px-3.5 text-xs font-semibold text-[var(--on-accent)] hover:brightness-110"
             >
               <FilePlus2 className="h-3.5 w-3.5" /> + Add to Existing
             </button>
@@ -457,7 +457,7 @@ export function DiffModal({ open, onClose }: DiffModalProps) {
                 setStatus(`Error: ${(err as Error).message}`);
               }
             }}
-            className="inline-flex h-8 items-center gap-1.5 rounded-lg bg-[var(--accent)] px-3.5 text-xs font-semibold text-white"
+            className="inline-flex h-8 items-center gap-1.5 rounded-lg bg-[var(--accent)] px-3.5 text-xs font-semibold text-[var(--on-accent)]"
           >
             <GitCompare className="h-3.5 w-3.5" /> Run Diff
           </button>
@@ -571,7 +571,7 @@ export function AddTableModal({ open, onClose }: AddTableModalProps) {
         <div className="flex justify-end gap-2 border-t border-[var(--border-hairline)] bg-[var(--bg-elevated)] px-5 py-3">
           <button
             type="submit"
-            className="inline-flex h-8 items-center gap-1.5 rounded-lg bg-[var(--accent)] px-3.5 text-xs font-semibold text-white"
+            className="inline-flex h-8 items-center gap-1.5 rounded-lg bg-[var(--accent)] px-3.5 text-xs font-semibold text-[var(--on-accent)]"
           >
             <Plus className="h-3.5 w-3.5" /> Create Table
           </button>
@@ -646,7 +646,7 @@ export function MermaidModal({ open, onClose }: MermaidModalProps) {
                 );
                 setStatus('Downloaded .mmd file');
               }}
-              className="inline-flex h-8 items-center gap-1.5 rounded-lg bg-[var(--accent)] px-3.5 text-xs font-semibold text-white"
+              className="inline-flex h-8 items-center gap-1.5 rounded-lg bg-[var(--accent)] px-3.5 text-xs font-semibold text-[var(--on-accent)]"
             >
               <Download className="h-3.5 w-3.5" /> Download .mmd
             </button>
@@ -713,7 +713,7 @@ export function ShareModal() {
                 setStatus(ok ? 'Copied to clipboard' : 'Press Ctrl+C to copy')
               )
             }
-            className="inline-flex h-8 items-center gap-1.5 rounded-lg bg-[var(--accent)] px-3.5 text-xs font-semibold text-white"
+            className="inline-flex h-8 items-center gap-1.5 rounded-lg bg-[var(--accent)] px-3.5 text-xs font-semibold text-[var(--on-accent)]"
           >
             <Copy className="h-3.5 w-3.5" /> Copy Link
           </button>

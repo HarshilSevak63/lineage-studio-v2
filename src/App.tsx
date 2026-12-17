@@ -4,7 +4,9 @@ import { LineageCanvas } from './components/canvas/LineageCanvas';
 import { DetailsDrawer } from './components/drawer/DetailsDrawer';
 import { SourceWorkbench } from './components/editor/SourceWorkbench';
 import { CommandPalette } from './components/layout/CommandPalette';
-import { PresetSelectorBar, Topbar } from './components/layout/Topbar';
+import { Topbar } from './components/layout/Topbar';
+import { LineageFooter } from './components/layout/LineageFooter';
+import { workspaceColors } from './core/theme';
 import { AddTableModal, DiffModal, ImportModal, MermaidModal, ShareModal } from './components/modals/Modals';
 import { ConnectModal } from './components/modals/ConnectModal';
 import { parseImportTextToRaw } from './core';
@@ -42,6 +44,7 @@ function DraftNotice() {
 }
 
 export default function App() {
+  const theme = useLineageStore(s => s.theme);
   const init = useLineageStore(s => s.init);
   const toast = useLineageStore(s => s.toast);
   const clearSelection = useLineageStore(s => s.clearSelection);
@@ -186,14 +189,14 @@ export default function App() {
   }, [applySourceText, importMerge, showToast]);
 
   return (
-    <div className="flex h-screen w-screen flex-col overflow-hidden bg-[var(--bg-canvas)] text-[var(--text-primary)]">
+    <div className="studio flex h-dvh w-full flex-col overflow-hidden bg-[var(--bg-canvas)] text-[var(--text-primary)]"
+      style={{ colorScheme: theme, ...workspaceColors(theme) }}>
       <Topbar
         onOpenImport={() => setImportModal({ open: true, text: '', status: '', fileName: null })}
         onOpenConnect={() => setConnectOpen(true)}
         onOpenMermaid={() => setMermaidOpen(true)}
       />
 
-      <PresetSelectorBar />
       <DraftNotice />
 
       <div className="relative flex min-h-0 flex-1 overflow-hidden">
@@ -218,6 +221,7 @@ export default function App() {
         )}
       </div>
 
+      <LineageFooter />
       <CommandPalette
         onOpenImport={() => setImportModal({ open: true, text: '', status: '', fileName: null })}
         onOpenMermaid={() => setMermaidOpen(true)}

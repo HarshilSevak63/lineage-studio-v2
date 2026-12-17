@@ -30,8 +30,9 @@ interface PaletteItem {
 
 export function CommandPalette({ onOpenImport, onOpenMermaid }: CommandPaletteProps) {
   const open = useLineageStore(s => s.commandPaletteOpen);
+  const scope = useLineageStore(s => s.paletteScope);
   const setOpen = useLineageStore(s => s.setCommandPaletteOpen);
-  const model = useLineageStore(s => s.model);
+  const model = useLineageStore(s => s.diffState?.mergedModel ?? s.model);
   const theme = useLineageStore(s => s.theme);
 
   const selectNode = useLineageStore(s => s.selectNode);
@@ -49,7 +50,7 @@ export function CommandPalette({ onOpenImport, onOpenMermaid }: CommandPalettePr
       setQuery('');
       setCursor(0);
     }
-  }, [open]);
+  }, [open, scope]);
 
   const items: PaletteItem[] = useMemo(() => {
     const actions: PaletteItem[] = [
@@ -97,7 +98,7 @@ export function CommandPalette({ onOpenImport, onOpenMermaid }: CommandPalettePr
       },
       {
         id: 'act_theme',
-        label: theme === 'dark' ? 'Switch to Warm Alabaster Paper (Light)' : 'Switch to Obsidian Carbon (Dark)',
+        label: theme === 'dark' ? 'Switch to Graphite Light' : 'Switch to Graphite Dark',
         sub: 'Toggle UI theme',
         kind: 'action',
         run: () => setTheme()
@@ -139,13 +140,14 @@ export function CommandPalette({ onOpenImport, onOpenMermaid }: CommandPalettePr
       });
     });
 
-    const all = [...tableItems, ...colItems, ...actions];
+    const all = scope === 'column' ? colItems : scope === 'table' ? tableItems : [...tableItems, ...colItems, ...actions];
     const q = query.trim().toLowerCase();
-    if (!q) return [...actions.slice(0, 5), ...tableItems.slice(0, 6)];
+    if (!q && scope === 'all') return [...actions.slice(0, 5), ...tableItems.slice(0, 6)];
     return all
       .filter(it => it.label.toLowerCase().includes(q) || it.sub.toLowerCase().includes(q))
-      .slice(0, 14);
+      .slice(0, scope === 'all' ? 14 : 100);
   }, [
+    scope,
     query,
     model,
     theme,
@@ -163,6 +165,10 @@ export function CommandPalette({ onOpenImport, onOpenMermaid }: CommandPalettePr
 
   const pick = (item: PaletteItem) => {
     setOpen(false);
+    if (scope !== 'all') {
+      useLineageStore.getState().clearSelection();
+      useLineageStore.getState().setSearchQuery('');
+    }
     item.run();
   };
 
@@ -178,6 +184,7 @@ export function CommandPalette({ onOpenImport, onOpenMermaid }: CommandPalettePr
         <div className="flex items-center gap-2 border-b border-[var(--border-hairline)] px-3.5 py-2.5">
           <Search className="h-4 w-4 text-[var(--text-muted)]" />
           <input
+            aria-label={scope === 'column' ? 'Trace a column' : scope === 'table' ? 'Inspect a table' : 'Command palette'}
             autoFocus
             value={query}
             onChange={e => {
@@ -195,14 +202,16 @@ export function CommandPalette({ onOpenImport, onOpenMermaid }: CommandPalettePr
                 e.preventDefault();
                 pick(items[cursor]);
               } else if (e.key === 'Escape') {
+                e.stopPropagation();
                 setOpen(false);
               }
             }}
-            placeholder="Jump to table, column, or command..."
+            placeholder={scope === 'column' ? 'Trace a column...' : scope === 'table' ? 'Inspect a table...' : 'Jump to table, column, or command...'}
             className="flex-1 bg-transparent text-sm text-[var(--text-primary)] placeholder-[var(--text-muted)] outline-none"
           />
           <button
             type="button"
+            aria-label="Close palette"
             onClick={() => setOpen(false)}
             className="rounded p-1 text-[var(--text-muted)] hover:bg-[var(--bg-surface)]"
           >

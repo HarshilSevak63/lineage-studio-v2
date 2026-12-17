@@ -1,3 +1,4 @@
+import { diagramTheme } from '../../core/theme';
 import { useEffect, useRef } from 'react';
 import { useOnViewportChange, useReactFlow } from '@xyflow/react';
 import { ChevronDown, ChevronUp } from 'lucide-react';
@@ -38,8 +39,9 @@ export function DetailedMinimap({ nodes, edges, highlightState, containerSize }:
   const viewportRef = useRef(getViewport());
   const overlayRafRef = useRef<number | null>(null);
 
-  const cssW = 268;
-  const cssH = 164;
+  const compact = containerSize.width < 680 || containerSize.height < 540;
+  const cssW = compact ? 154 : 224;
+  const cssH = compact ? 88 : 128;
 
   const drawOverlayRef = useRef<() => void>(() => {});
   drawOverlayRef.current = () => {
@@ -60,8 +62,7 @@ export function DetailedMinimap({ nodes, edges, highlightState, containerSize }:
     const tf = transformRef.current;
     const vp = viewportRef.current;
     if (tf && containerSize.width > 0 && containerSize.height > 0) {
-      const isDark = theme === 'dark';
-      const accent = isDark ? '#10b981' : '#059669';
+      const { accent } = diagramTheme[theme];
       const vx0 = -vp.x / vp.zoom;
       const vy0 = -vp.y / vp.zoom;
       const vw = containerSize.width / vp.zoom;
@@ -70,7 +71,7 @@ export function DetailedMinimap({ nodes, edges, highlightState, containerSize }:
       const my = vy0 * tf.scale + tf.offY;
       const mw = vw * tf.scale;
       const mh = vh * tf.scale;
-      ctx.fillStyle = isDark ? 'rgba(16, 185, 129, 0.10)' : 'rgba(5, 150, 105, 0.10)';
+      ctx.fillStyle = accent + '1a';
       ctx.fillRect(mx, my, mw, mh);
       ctx.strokeStyle = accent;
       ctx.lineWidth = 1.4;
@@ -111,15 +112,7 @@ export function DetailedMinimap({ nodes, edges, highlightState, containerSize }:
     if (!ctx) return;
     ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
 
-    const isDark = theme === 'dark';
-    const bg = isDark ? '#09090b' : '#f5f3ee';
-    const panel = isDark ? '#111114' : '#ffffff';
-    const panel2 = isDark ? '#18181b' : '#faf8f4';
-    const border = isDark ? '#27272a' : '#e4e0d8';
-    const textCol = isDark ? '#f4f4f5' : '#18181b';
-    const mutedCol = isDark ? '#a1a1aa' : '#52525b';
-    const accent = isDark ? '#10b981' : '#059669';
-    const upCol = '#f59e0b';
+    const { bg, panel, panel2, border, text: textCol, dim: mutedCol, accent, up: upCol, down: downCol } = diagramTheme[theme];
 
     ctx.fillStyle = bg;
     ctx.fillRect(0, 0, cssW, cssH);
@@ -182,7 +175,7 @@ export function DetailedMinimap({ nodes, edges, highlightState, containerSize }:
       const dx = Math.max(4, Math.abs(x2 - x1) * 0.42);
       ctx.moveTo(x1, y1);
       ctx.bezierCurveTo(x1 + dx, y1, x2 - dx, y2, x2, y2);
-      ctx.strokeStyle = isUp ? upCol : isDown ? accent : isDark ? 'rgba(161,161,170,0.3)' : 'rgba(82,82,91,0.3)';
+      ctx.strokeStyle = isUp ? upCol : isDown ? downCol : mutedCol + '4d';
       ctx.lineWidth = isUp || isDown ? 1.25 : 0.7;
       ctx.stroke();
     });
@@ -204,17 +197,17 @@ export function DetailedMinimap({ nodes, edges, highlightState, containerSize }:
       const rr = Math.min(4, rw * 0.14, rh * 0.2);
       ctx.beginPath();
       ctx.roundRect(rx, ry, rw, rh, rr);
-      ctx.fillStyle = mixHex(lc, panel, 10);
+      ctx.fillStyle = panel;
       ctx.fill();
       ctx.lineWidth = isFocus ? 1.5 : 0.85;
-      ctx.strokeStyle = isFocus ? upCol : mixHex(lc, border, 55);
+      ctx.strokeStyle = isFocus ? accent : mixHex(lc, border, 28);
       ctx.stroke();
 
       // Header band
       const hdrH = Math.min(rh * 0.36, Math.max(2.5, 42 * scale));
       ctx.beginPath();
       ctx.roundRect(rx, ry, rw, hdrH, [rr, rr, 0, 0]);
-      ctx.fillStyle = mixHex(lc, panel2, 22);
+      ctx.fillStyle = mixHex(lc, panel2, 8);
       ctx.fill();
 
       ctx.fillStyle = lc;
@@ -263,7 +256,7 @@ export function DetailedMinimap({ nodes, edges, highlightState, containerSize }:
     });
 
     drawOverlayRef.current();
-  }, [model, diffState, theme, nodes, edges, highlightState, collapsed, nodeColModes]);
+  }, [model, diffState, theme, nodes, edges, highlightState, collapsed, nodeColModes, cssW, cssH]);
 
   useEffect(() => {
     viewportRef.current = getViewport();

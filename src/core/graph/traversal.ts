@@ -45,6 +45,52 @@ function getAdjacencyIndex(edges: LineageEdge[]): EdgeAdjacencyIndex {
   return built;
 }
 
+export interface LineageEndpoint {
+  node: string;
+  column?: string;
+}
+
+// Overview lists connected roots and outputs. Selections list direct, unique neighbors.
+export function getLineageEndpoints(
+  edges: LineageEdge[], node: string | null, column?: string, edgeIndex?: number | null
+): { up: LineageEndpoint[]; down: LineageEndpoint[] } {
+  if (edgeIndex != null) {
+    const edge = edges[edgeIndex];
+    if (!edge) return { up: [], down: [] };
+    return {
+      up: [{ node: edge.fromNode, column: edge.fromCol }],
+      down: [{ node: edge.toNode, column: edge.toCol }]
+    };
+  }
+
+  const { outByNode, inByNode, outByCol, inByCol } = getAdjacencyIndex(edges);
+  if (!node) {
+    return {
+      up: [...outByNode.keys()].filter(id => !inByNode.has(id)).map(node => ({ node })),
+      down: [...inByNode.keys()].filter(id => !outByNode.has(id)).map(node => ({ node }))
+    };
+  }
+
+  const key = column ? `${node}::${column}` : node;
+  const incoming = (column ? inByCol : inByNode).get(key) || [];
+  const outgoing = (column ? outByCol : outByNode).get(key) || [];
+  const up = new Map<string, LineageEndpoint>();
+  const down = new Map<string, LineageEndpoint>();
+  for (const i of incoming) {
+    const { fromNode, fromCol } = edges[i];
+    if (column || fromNode !== node) {
+      up.set(column ? `${fromNode}::${fromCol}` : fromNode, { node: fromNode, column: column && fromCol });
+    }
+  }
+  for (const i of outgoing) {
+    const { toNode, toCol } = edges[i];
+    if (column || toNode !== node) {
+      down.set(column ? `${toNode}::${toCol}` : toNode, { node: toNode, column: column && toCol });
+    }
+  }
+  return { up: [...up.values()], down: [...down.values()] };
+}
+
 export interface NodeGraphResult {
   nodes: Set<string>;
   upNodes: Set<string>;
