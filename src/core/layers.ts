@@ -1,9 +1,22 @@
-import type { LayerSpec } from './types';
+import type { LayerSpec, TableNode } from './types';
 
 export const NODE_W = 268;
 export const COL_GAP = 440;
 export const ROW_GAP = 40;
 export const DEFAULT_VISIBLE_COLS = 10;
+
+export interface TableVisibility {
+  hiddenNodes: ReadonlySet<string>;
+  hiddenLayers: ReadonlySet<string>;
+  progressiveEnabled: boolean;
+  revealedMaxTier: number;
+}
+
+export function isTableVisible(table: TableNode, view: TableVisibility): boolean {
+  return !view.hiddenNodes.has(table.id) &&
+    !view.hiddenLayers.has(table.layer) &&
+    (!view.progressiveEnabled || getTableEffectiveTier(table) <= view.revealedMaxTier);
+}
 
 export interface PlatformBadgeMeta {
   id: string;
@@ -13,6 +26,7 @@ export interface PlatformBadgeMeta {
 
 export const PLATFORM_META: Record<string, PlatformBadgeMeta> = {
   ssms: { id: 'ssms', label: 'SSMS', color: '#dc2626' },
+  synapse: { id: 'synapse', label: 'SYNAPSE', color: '#0284c7' },
   snowflake: { id: 'snowflake', label: 'SNOWFLAKE', color: '#0ea5e9' },
   databricks: { id: 'databricks', label: 'DATABRICKS', color: '#ea580c' },
   adf: { id: 'adf', label: 'ADF', color: '#2563eb' },
@@ -23,6 +37,7 @@ export const PLATFORM_META: Record<string, PlatformBadgeMeta> = {
 export function inferPlatform(schema = '', explicit?: string): string | undefined {
   if (explicit && explicit.trim()) return explicit.trim().toLowerCase();
   const s = schema.toLowerCase();
+  if (s.includes('synapse')) return 'synapse';
   if (s.includes('snowflake')) return 'snowflake';
   if (s.includes('databricks') || s.includes('hive_metastore') || s.includes('unity')) return 'databricks';
   if (s.includes('adf') || s.includes('factory')) return 'adf';

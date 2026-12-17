@@ -1,4 +1,4 @@
-import { memo, useEffect, useMemo, useState, type CSSProperties } from 'react';
+import { memo, useEffect, useMemo, useRef, useState, type CSSProperties } from 'react';
 import { Handle, Position, useUpdateNodeInternals, type Node, type NodeProps } from '@xyflow/react';
 import {
   BadgeCheck,
@@ -14,6 +14,7 @@ import {
   ensureReadableColor,
   getCardContrastPalette,
   getKeyColumns,
+  getVisibleColumnsForTable,
   mixHex,
   NODE_W,
   PLATFORM_META,
@@ -40,6 +41,7 @@ export interface TableNodeData extends Record<string, unknown> {
   upCollapsed: boolean;
   hasDown: boolean;
   downCollapsed: boolean;
+  hoverDisabled?: boolean;
 }
 
 export type TableFlowNode = Node<TableNodeData, 'tableNode'>;
@@ -62,7 +64,8 @@ export const TableNodeCard = memo(function TableNodeCard({ data }: NodeProps<Tab
     hasUp,
     upCollapsed,
     hasDown,
-    downCollapsed
+    downCollapsed,
+    hoverDisabled
   } = data;
 
   const theme = useLineageStore(s => s.theme);
@@ -97,79 +100,42 @@ export const TableNodeCard = memo(function TableNodeCard({ data }: NodeProps<Tab
   const keyCols = useMemo(() => getKeyColumns(table.cols), [table.cols]);
   const hasKeys = keyCols.length > 0;
 
-  const { visibleCols, hiddenCols, extraRevealedSet } = useMemo(() => {
-    if (colMode === 'all') {
-      return {
-        visibleCols: table.cols,
-        hiddenCols: [] as typeof table.cols,
-        extraRevealedSet: new Set<string>()
-      };
-    }
-
-    const q = searchQuery.trim().toLowerCase();
-    const visible: typeof table.cols = [];
-    const hidden: typeof table.cols = [];
-    const extraNames = new Set<string>();
-
-    const showKeysBase = colMode === 'keys';
-    const fallbackAllWhenNoKeys = showKeysBase && !hasKeys;
-
-    for (const col of table.cols) {
-      const isKey = Boolean(col.isPk || col.isFk);
-      const isBase = fallbackAllWhenNoKeys || (showKeysBase && isKey);
-      const isAutoMatched =
-        selectedColName === col.name ||
-        upSet.has(col.name) ||
-        downSet.has(col.name) ||
-        addedColSet.has(col.name) ||
-        removedColSet.has(col.name) ||
-        Boolean(
-          q &&
-            (col.name.toLowerCase().includes(q) ||
-              (col.note || '').toLowerCase().includes(q))
-        );
-
-      if (isBase || isAutoMatched) {
-        visible.push(col);
-        if (!isBase && isAutoMatched) extraNames.add(col.name);
-      } else {
-        hidden.push(col);
-      }
-    }
-
-    return {
-      visibleCols: visible,
-      hiddenCols: hidden,
-      extraRevealedSet: extraNames
-    };
-  }, [
-    colMode,
-    hasKeys,
-    table.cols,
-    searchQuery,
-    selectedColName,
-    upSet,
-    downSet,
-    addedColSet,
-    removedColSet
-  ]);
+  const { visibleCols, hiddenCols, extraRevealedSet } = useMemo(
+    () =>
+      getVisibleColumnsForTable(table.cols, {
+        colMode,
+        hasKeys,
+        searchQuery,
+        selectedColName,
+        upSet,
+        downSet,
+        addedColSet,
+        removedColSet
+      }),
+    [
+      colMode,
+      hasKeys,
+      table.cols,
+      searchQuery,
+      selectedColName,
+      upSet,
+      downSet,
+      addedColSet,
+      removedColSet
+    ]
+  );
 
   const visibleColsKey = visibleCols.map(c => c.name).join('|');
+  const layoutSig = `${colMode}|${visibleColsKey}|${editMode ? 1 : 0}|${table.platform || ''}|${table.materialization || ''}|${table.tags.length}`;
+  const prevLayoutSigRef = useRef(layoutSig);
   useEffect(() => {
+    if (prevLayoutSigRef.current === layoutSig) return;
+    prevLayoutSigRef.current = layoutSig;
     const raf = requestAnimationFrame(() => {
       updateNodeInternals(table.id);
     });
     return () => cancelAnimationFrame(raf);
-  }, [
-    table.id,
-    colMode,
-    visibleColsKey,
-    editMode,
-    table.platform,
-    table.materialization,
-    table.tags.length,
-    updateNodeInternals
-  ]);
+  }, [table.id, layoutSig, updateNodeInternals]);
 
   const isFocus = focusState === 'focus';
   const isRelated = focusState === 'related';
@@ -178,12 +144,15 @@ export const TableNodeCard = memo(function TableNodeCard({ data }: NodeProps<Tab
   const platformMeta = table.platform ? PLATFORM_META[table.platform] : undefined;
   const accentColor = platformMeta?.color || layerColor;
 
-  const { cardBg, headerBg, cardPalette, headerPalette, platformBadgeBg, platformBadgeText } =
+  const { cardBg, headerBg, borderHex, iconBgHex, cardPalette, headerPalette, platformBadgeBg, platformBadgeText } =
     useMemo(() => {
       const baseSurface = theme === 'dark' ? '#111114' : '#ffffff';
       const baseElevated = theme === 'dark' ? '#18181b' : '#faf8f4';
+      const baseBorder = theme === 'dark' ? '#27272a' : '#d4d0c8';
       const cBg = mixHex(layerColor, baseSurface, 5);
       const hBg = mixHex(layerColor, baseElevated, 14);
+      const bHex = mixHex(layerColor, baseBorder, 45);
+      const iBg = mixHex(accentColor, hBg, 16);
       const themeAccent = theme === 'dark' ? '#34d399' : '#047857';
       const cPal = getCardContrastPalette(cBg, themeAccent);
       const hPal = getCardContrastPalette(hBg, themeAccent);
@@ -192,28 +161,27 @@ export const TableNodeCard = memo(function TableNodeCard({ data }: NodeProps<Tab
       return {
         cardBg: cBg,
         headerBg: hBg,
+        borderHex: bHex,
+        iconBgHex: iBg,
         cardPalette: cPal,
         headerPalette: hPal,
         platformBadgeBg: pBg,
         platformBadgeText: pTxt
       };
-    }, [theme, layerColor, platformMeta]);
+    }, [theme, layerColor, accentColor, platformMeta]);
 
   const cardStyle: CSSProperties = {
     width: NODE_W,
+    contain: 'layout style',
     ['--layer-color' as string]: layerColor,
     background: cardBg,
     color: cardPalette.primary,
-    borderColor: isFocus
-      ? 'var(--trace-up)'
+    borderColor: isFocus ? 'var(--trace-up)' : isRelated ? layerColor : borderHex,
+    ...(isFocus
+      ? { boxShadow: `0 0 0 3px ${mixHex('#f59e0b', cardBg, 25)}` }
       : isRelated
-        ? layerColor
-        : `color-mix(in srgb, ${layerColor} 55%, var(--border-strong))`,
-    boxShadow: isFocus
-      ? `0 0 0 3px color-mix(in srgb, var(--trace-up) 25%, transparent), 0 8px 24px rgba(0,0,0,0.18)`
-      : isRelated
-        ? `0 0 0 2px color-mix(in srgb, ${layerColor} 24%, transparent), 0 6px 20px rgba(0,0,0,0.14)`
-        : `0 4px 16px rgba(0,0,0,0.12)`
+        ? { boxShadow: `0 0 0 2px ${mixHex(layerColor, cardBg, 25)}` }
+        : {})
   };
 
   const diffRingClass =
@@ -230,34 +198,14 @@ export const TableNodeCard = memo(function TableNodeCard({ data }: NodeProps<Tab
   const showFooter = table.cols.length > 0;
   const hasVisibleBody = visibleCols.length > 0 || editMode;
 
-  const renderHiddenHandles = () =>
-    hiddenCols.map(col => (
-      <span key={`hidden-handle:${col.name}`} className="pointer-events-none">
-        <Handle
-          type="target"
-          position={Position.Left}
-          id={`col:${col.name}`}
-          style={{ top: '50%' }}
-          className="!h-1.5 !w-1.5 !-left-[3px] !border-0 !bg-transparent !opacity-0"
-        />
-        <Handle
-          type="source"
-          position={Position.Right}
-          id={`col:${col.name}`}
-          style={{ top: '50%' }}
-          className="!h-1.5 !w-1.5 !-right-[3px] !border-0 !bg-transparent !opacity-0"
-        />
-      </span>
-    ));
-
   return (
     <div
       style={cardStyle}
-      className={`relative rounded-xl border text-[var(--text-primary)] transition-opacity duration-150 ${
+      className={`relative rounded-xl border text-[var(--text-primary)] ${
         isDimmed ? 'opacity-20' : 'opacity-100'
       } ${diffRingClass}`}
-      onMouseEnter={() => setHoveredNode(table.id)}
-      onMouseLeave={() => setHoveredNode(null)}
+      onMouseEnter={hoverDisabled ? undefined : () => setHoveredNode(table.id)}
+      onMouseLeave={hoverDisabled ? undefined : () => setHoveredNode(null)}
     >
       {/* Table-level fallback handles */}
       <Handle
@@ -273,12 +221,9 @@ export const TableNodeCard = memo(function TableNodeCard({ data }: NodeProps<Tab
         className="!h-2 !w-2 !border-0 !bg-transparent !opacity-0"
       />
 
-      {/* When collapsed, anchor hidden column handles cleanly on the card side midpoint */}
-      {colMode === 'collapsed' && renderHiddenHandles()}
-
       {/* Floating top-right status / layer pill (Atlan-style) */}
       <div
-        className="nodrag absolute -top-3 right-2.5 z-10 flex items-center gap-1.5 rounded-full border border-[var(--border-strong)] bg-[var(--bg-elevated)] px-2.5 py-0.5 text-[10px] font-medium shadow-sm"
+        className="ln-card-chrome nodrag absolute -top-3 right-2.5 z-10 flex items-center gap-1.5 rounded-full border border-[var(--border-strong)] bg-[var(--bg-elevated)] px-2.5 py-0.5 text-[10px] font-medium"
         onClick={e => e.stopPropagation()}
       >
         <label
@@ -322,7 +267,7 @@ export const TableNodeCard = memo(function TableNodeCard({ data }: NodeProps<Tab
           }}
           title={upCollapsed ? 'Expand upstream tables' : 'Hide upstream tables'}
           aria-label={upCollapsed ? 'Expand upstream tables' : 'Hide upstream tables'}
-          className={`nodrag absolute -left-3.5 top-[40px] z-20 grid h-6 w-6 -translate-y-1/2 place-items-center rounded-md border text-xs font-bold shadow-sm transition ${
+          className={`ln-card-chrome nodrag absolute -left-3.5 top-[40px] z-20 grid h-6 w-6 -translate-y-1/2 place-items-center rounded-md border text-xs font-bold transition ${
             upCollapsed
               ? 'border-[var(--accent)] bg-[var(--accent-soft)] text-[var(--accent-text)] hover:brightness-110'
               : 'border-[var(--border-strong)] bg-[var(--bg-surface)] text-[var(--text-secondary)] hover:border-[var(--accent)] hover:text-[var(--accent-text)]'
@@ -340,7 +285,7 @@ export const TableNodeCard = memo(function TableNodeCard({ data }: NodeProps<Tab
           }}
           title={downCollapsed ? 'Expand downstream tables' : 'Hide downstream tables'}
           aria-label={downCollapsed ? 'Expand downstream tables' : 'Hide downstream tables'}
-          className={`nodrag absolute -right-3.5 top-[40px] z-20 grid h-6 w-6 -translate-y-1/2 place-items-center rounded-md border text-xs font-bold shadow-sm transition ${
+          className={`ln-card-chrome nodrag absolute -right-3.5 top-[40px] z-20 grid h-6 w-6 -translate-y-1/2 place-items-center rounded-md border text-xs font-bold transition ${
             downCollapsed
               ? 'border-[var(--accent)] bg-[var(--accent-soft)] text-[var(--accent-text)] hover:brightness-110'
               : 'border-[var(--border-strong)] bg-[var(--bg-surface)] text-[var(--text-secondary)] hover:border-[var(--accent)] hover:text-[var(--accent-text)]'
@@ -442,7 +387,7 @@ export const TableNodeCard = memo(function TableNodeCard({ data }: NodeProps<Tab
           <span
             className="grid h-4 w-4 shrink-0 place-items-center rounded"
             style={{
-              background: `color-mix(in srgb, ${accentColor} 16%, transparent)`,
+              background: iconBgHex,
               color: ensureReadableColor(accentColor, headerBg, 4.5)
             }}
           >
@@ -482,7 +427,7 @@ export const TableNodeCard = memo(function TableNodeCard({ data }: NodeProps<Tab
           {subtitlePath}
         </div>
         {table.tags?.length > 0 && (
-          <div className="mt-1.5 flex flex-wrap gap-1 pl-[22px]">
+          <div className="ln-card-chrome mt-1.5 flex flex-wrap gap-1 pl-[22px]">
             {table.tags.slice(0, 2).map(tag => (
               <span
                 key={tag}
@@ -665,11 +610,9 @@ export const TableNodeCard = memo(function TableNodeCard({ data }: NodeProps<Tab
       {/* Card Footer: 3-stage disclosure ("view columns v" -> PK/FK -> "+N more columns v" -> "hide columns ^") */}
       {showFooter && (
         <div
-          className="relative flex items-center justify-between gap-2 rounded-b-[11px] border-t border-[var(--border-hairline)] px-3 py-1.5 text-[11px]"
+          className="ln-card-chrome relative flex items-center justify-between gap-2 rounded-b-[11px] border-t border-[var(--border-hairline)] px-3 py-1.5 text-[11px]"
           style={{ background: cardBg, color: cardPalette.primary }}
         >
-          {colMode !== 'collapsed' && renderHiddenHandles()}
-
           {colMode === 'collapsed' && (
             <button
               type="button"

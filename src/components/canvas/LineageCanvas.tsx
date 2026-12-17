@@ -7,7 +7,9 @@ import {
   type NodeChange,
   ReactFlow,
   ReactFlowProvider,
-  useReactFlow
+  useOnViewportChange,
+  useReactFlow,
+  useStore
 } from '@xyflow/react';
 import {
   ChevronRight,
@@ -27,7 +29,10 @@ import {
   computeFocusedFlowPositions,
   computeHighlightState,
   getTableEffectiveTier,
-  type HighlightState
+  getVisibleColumnsForTable,
+  isTableVisible,
+  type HighlightState,
+  type LineageEdge
 } from '../../core';
 import { useLineageStore } from '../../store/useLineageStore';
 import { DetailedMinimap } from './DetailedMinimap';
@@ -47,8 +52,7 @@ interface LineageCanvasInnerProps {
 }
 
 function LineageCanvasInner({ onOpenAddTable }: LineageCanvasInnerProps) {
-  const wrapRef = useRef<HTMLDivElement | null>(null);
-  const [containerSize, setContainerSize] = useState({ width: 1200, height: 800 });
+  const [lowDetailZoom, setLowDetailZoom] = useState(false);
 
   const rawModel = useLineageStore(s => s.model);
   const diffState = useLineageStore(s => s.diffState);
@@ -56,10 +60,9 @@ function LineageCanvasInner({ onOpenAddTable }: LineageCanvasInnerProps) {
 
   const theme = useLineageStore(s => s.theme);
   const selectedNodeId = useLineageStore(s => s.selectedNodeId);
-  const hoveredNodeId = useLineageStore(s => s.hoveredNodeId);
+  const hoveredNodeId = useLineageStore(s => (s.model.tables.length > 60 ? null : s.hoveredNodeId));
   const selectedCol = useLineageStore(s => s.selectedCol);
   const selectedEdgeIdx = useLineageStore(s => s.selectedEdgeIdx);
-  const hoveredEdge = useLineageStore(s => s.hoveredEdge);
   const hiddenLayers = useLineageStore(s => s.hiddenLayers);
   const hiddenNodes = useLineageStore(s => s.hiddenNodes);
   const maxHops = useLineageStore(s => s.maxHops);
@@ -94,16 +97,10 @@ function LineageCanvasInner({ onOpenAddTable }: LineageCanvasInnerProps) {
   const collapseAllColumns = useLineageStore(s => s.collapseAllColumns);
 
   const { zoomIn, zoomOut, fitView } = useReactFlow();
-
-  useEffect(() => {
-    const el = wrapRef.current;
-    if (!el) return;
-    const update = () => setContainerSize({ width: el.clientWidth, height: el.clientHeight });
-    update();
-    const ro = new ResizeObserver(update);
-    ro.observe(el);
-    return () => ro.disconnect();
-  }, []);
+  // React Flow updates these dimensions after the workbench/drawer resizes
+  // its container. Fitting against the previous width can clip the last tier.
+  const flowWidth = useStore(s => s.width);
+  const flowHeight = useStore(s => s.height);
 
   const highlightState: HighlightState = useMemo(
     () =>
@@ -126,12 +123,13 @@ function LineageCanvasInner({ onOpenAddTable }: LineageCanvasInnerProps) {
       : 'full';
 
   useEffect(() => {
-    if (!model.tables.length) return;
+    if (!model.tables.length || !flowWidth || !flowHeight) return;
     const raf = requestAnimationFrame(() => {
       fitView({ padding: 0.14, duration: 220 });
     });
     return () => cancelAnimationFrame(raf);
-  }, [viewportFitNonce, progressiveEnabled, revealedMaxTier, focusFlowKey, model.tables.length, fitView]);
+  }, [viewportFitNonce, progressiveEnabled, revealedMaxTier, focusFlowKey, model.tables.length,
+    flowWidth, flowHeight, maxHops, fitView]);
 
   const degCounts = useMemo(() => {
     const degIn = new Map<string, number>();
@@ -187,20 +185,15 @@ function LineageCanvasInner({ onOpenAddTable }: LineageCanvasInnerProps) {
   }, [model.edges]);
 
   const computedNodes: TableFlowNode[] = useMemo(() => {
+    const view = { hiddenNodes, hiddenLayers, progressiveEnabled, revealedMaxTier };
     const isNodeHiddenByView = (id: string) => {
-      if (hiddenNodes.has(id)) return true;
       const tbl = model.byId.get(id);
-      if (!tbl) return true;
-      if (hiddenLayers.has(tbl.layer)) return true;
-      if (progressiveEnabled && getTableEffectiveTier(tbl) > revealedMaxTier) return true;
-      return false;
+      return !tbl || !isTableVisible(tbl, view);
     };
 
     const visibleTables = model.tables.filter(
       t =>
-        !hiddenNodes.has(t.id) &&
-        !hiddenLayers.has(t.layer) &&
-        (!progressiveEnabled || getTableEffectiveTier(t) <= revealedMaxTier) &&
+        isTableVisible(t, view) &&
         !(hideUnrelated && isExplicitFocus && highlightState.mode !== 'all' && !highlightState.nodes.has(t.id))
     );
 
@@ -281,7 +274,8 @@ function LineageCanvasInner({ onOpenAddTable }: LineageCanvasInnerProps) {
             hasUp: upIds.length > 0,
             upCollapsed: upIds.some(isNodeHiddenByView),
             hasDown: downIds.length > 0,
-            downCollapsed: downIds.some(isNodeHiddenByView)
+            downCollapsed: downIds.some(isNodeHiddenByView),
+            hoverDisabled: visibleTables.length > 60
           }
         };
       });
@@ -321,8 +315,31 @@ function LineageCanvasInner({ onOpenAddTable }: LineageCanvasInnerProps) {
 
   const visibleNodeSet = useMemo(() => new Set(rfNodes.map(n => n.id)), [rfNodes]);
 
+  const visibleColSetsByNode = useMemo(() => {
+    const map = new Map<string, Set<string>>();
+    computedNodes.forEach(n => {
+      const { table, selectedColName, upCols, downCols, addedCols, removedCols } = n.data;
+      const colMode = nodeColModes[table.id] || 'collapsed';
+      const { visibleCols } = getVisibleColumnsForTable(table.cols, {
+        colMode,
+        searchQuery,
+        selectedColName,
+        upSet: upCols.length ? new Set(upCols) : undefined,
+        downSet: downCols.length ? new Set(downCols) : undefined,
+        addedColSet: addedCols.length ? new Set(addedCols) : undefined,
+        removedColSet: removedCols.length ? new Set(removedCols) : undefined
+      });
+      if (visibleCols.length) {
+        map.set(table.id, new Set(visibleCols.map(c => c.name)));
+      }
+    });
+    return map;
+  }, [computedNodes, nodeColModes, searchQuery]);
+
   const rfEdges: LineageFlowEdge[] = useMemo(() => {
     const out: LineageFlowEdge[] = [];
+    const tableBundles = new Map<string, LineageFlowEdge>();
+
     model.edges.forEach((ed, idx) => {
       if (!visibleNodeSet.has(ed.fromNode) || !visibleNodeSet.has(ed.toNode)) return;
       let traceState: 'muted' | 'up' | 'down' | 'unrelated' = 'muted';
@@ -343,13 +360,56 @@ function LineageCanvasInner({ onOpenAddTable }: LineageCanvasInnerProps) {
       if (diffState?.addedEdges.has(dk)) diffStatus = 'added';
       else if (diffState?.removedEdges.has(dk)) diffStatus = 'removed';
 
+      const fromVisible = ed.fromCol
+        ? Boolean(visibleColSetsByNode.get(ed.fromNode)?.has(ed.fromCol))
+        : false;
+      const toVisible = ed.toCol
+        ? Boolean(visibleColSetsByNode.get(ed.toNode)?.has(ed.toCol))
+        : false;
+      const sourceHandle = fromVisible ? `col:${ed.fromCol}` : '__table_out';
+      const targetHandle = toVisible ? `col:${ed.toCol}` : '__table_in';
+
+      if (sourceHandle === '__table_out' && targetHandle === '__table_in' && selectedEdgeIdx !== idx) {
+        const bundleKey = `${ed.fromNode}->${ed.toNode}::${traceState}::${diffStatus || ''}`;
+        const existing = tableBundles.get(bundleKey);
+        if (existing && existing.data) {
+          existing.data.bundleCount = (existing.data.bundleCount || 1) + 1;
+          if (!ed.dotted) existing.data.dotted = false;
+          return;
+        }
+        const bundled: LineageFlowEdge = {
+          id: `bundle_${bundleKey}`,
+          type: 'lineageEdge',
+          source: ed.fromNode,
+          sourceHandle: '__table_out',
+          target: ed.toNode,
+          targetHandle: '__table_in',
+          selected: false,
+          data: {
+            edgeIdx: idx,
+            fromNode: ed.fromNode,
+            fromCol: ed.fromCol,
+            toNode: ed.toNode,
+            toCol: ed.toCol,
+            dotted: ed.dotted,
+            note: ed.note,
+            traceState,
+            diffStatus,
+            bundleCount: 1
+          }
+        };
+        tableBundles.set(bundleKey, bundled);
+        out.push(bundled);
+        return;
+      }
+
       out.push({
         id: `edge_${idx}_${ed.fromNode}_${ed.fromCol}_${ed.toNode}_${ed.toCol}`,
         type: 'lineageEdge',
         source: ed.fromNode,
-        sourceHandle: ed.fromCol ? `col:${ed.fromCol}` : '__table_out',
+        sourceHandle,
         target: ed.toNode,
-        targetHandle: ed.toCol ? `col:${ed.toCol}` : '__table_in',
+        targetHandle,
         selected: selectedEdgeIdx === idx,
         data: {
           edgeIdx: idx,
@@ -365,7 +425,16 @@ function LineageCanvasInner({ onOpenAddTable }: LineageCanvasInnerProps) {
       });
     });
     return out;
-  }, [model.edges, visibleNodeSet, highlightState, hideUnrelated, isExplicitFocus, diffState, selectedEdgeIdx]);
+  }, [
+    model.edges,
+    visibleNodeSet,
+    visibleColSetsByNode,
+    highlightState,
+    hideUnrelated,
+    isExplicitFocus,
+    diffState,
+    selectedEdgeIdx
+  ]);
 
   const onConnect = useCallback(
     (conn: Connection) => {
@@ -393,7 +462,6 @@ function LineageCanvasInner({ onOpenAddTable }: LineageCanvasInnerProps) {
   const allColsExpanded =
     tablesWithCols.length > 0 && tablesWithCols.every(t => nodeColModes[t.id] === 'all');
 
-  const activeEdgeHover = hoveredEdge !== null ? model.edges[hoveredEdge.idx] : null;
   const isoActive =
     selectedEdgeIdx !== null ||
     selectedCol !== null ||
@@ -403,7 +471,11 @@ function LineageCanvasInner({ onOpenAddTable }: LineageCanvasInnerProps) {
     hiddenNodes.size > 0;
 
   return (
-    <div ref={wrapRef} className="relative h-full w-full overflow-hidden bg-[var(--bg-canvas)]">
+    <div
+      className={`relative h-full w-full overflow-hidden bg-[var(--bg-canvas)] ${
+        lowDetailZoom ? 'lineage-low-detail' : ''
+      }`}
+    >
       <ReactFlow
         nodes={rfNodes}
         edges={rfEdges}
@@ -418,6 +490,7 @@ function LineageCanvasInner({ onOpenAddTable }: LineageCanvasInnerProps) {
         minZoom={0.12}
         maxZoom={2.2}
         nodesConnectable={editMode}
+        onlyRenderVisibleElements
         proOptions={{ hideAttribution: true }}
       >
         <svg style={{ position: 'absolute', width: 0, height: 0 }}>
@@ -440,14 +513,20 @@ function LineageCanvasInner({ onOpenAddTable }: LineageCanvasInnerProps) {
         <Background variant={BackgroundVariant.Dots} gap={22} size={1} color="var(--bg-grid)" />
 
         {/* Bottom-Right Detailed Canvas Minimap */}
-        <div className="pointer-events-auto absolute bottom-4 right-4 z-20">
-          <DetailedMinimap highlightState={highlightState} containerSize={containerSize} />
+        <div className="pointer-events-auto absolute bottom-16 right-4 z-20 sm:bottom-4">
+          <DetailedMinimap
+            nodes={computedNodes}
+            edges={rfEdges}
+            highlightState={highlightState}
+            containerSize={{ width: flowWidth, height: flowHeight }}
+          />
         </div>
+        <ViewportLodSync onLowDetailChange={setLowDetailZoom} />
       </ReactFlow>
 
       {/* Top Isolation / Diff HUD Bar */}
       {(isoActive || diffState) && (
-        <div className="pointer-events-auto absolute left-4 right-4 top-3 z-20 flex flex-wrap items-center justify-between gap-2 rounded-xl border border-[var(--border-hairline)] bg-[var(--bg-hud)] px-3 py-1.5 text-xs shadow-lg backdrop-blur-md">
+        <div className="pointer-events-auto absolute left-4 right-4 top-3 z-20 flex flex-wrap items-center justify-between gap-2 rounded-xl border border-[var(--border-hairline)] bg-[var(--bg-surface)]/95 px-3 py-1.5 text-xs shadow-lg">
           {diffState ? (
             <>
               <div className="flex items-center gap-2">
@@ -546,7 +625,7 @@ function LineageCanvasInner({ onOpenAddTable }: LineageCanvasInnerProps) {
 
       {/* Bottom-Left Controls & Interactive Layer Filter Legend */}
       <div className="pointer-events-auto absolute bottom-4 left-4 z-20 flex items-end gap-2.5">
-        <div className="flex flex-col overflow-hidden rounded-xl border border-[var(--border-hairline)] bg-[var(--bg-hud)] shadow-xl backdrop-blur-md">
+        <div className="flex flex-col overflow-hidden rounded-xl border border-[var(--border-hairline)] bg-[var(--bg-surface)]/95 shadow-lg">
           <button
             type="button"
             onClick={() => zoomIn({ duration: 150 })}
@@ -587,7 +666,7 @@ function LineageCanvasInner({ onOpenAddTable }: LineageCanvasInnerProps) {
 
         <div className="relative">
           {legendOpen && (
-            <div className="absolute bottom-10 left-0 w-64 rounded-xl border border-[var(--border-hairline)] bg-[var(--bg-hud)] p-3 text-xs shadow-2xl backdrop-blur-md">
+            <div className="absolute bottom-10 left-0 w-64 rounded-xl border border-[var(--border-hairline)] bg-[var(--bg-surface)]/95 p-3 text-xs shadow-2xl">
               <div className="mb-2 flex items-center justify-between">
                 <span className="font-semibold text-[var(--text-primary)]">Layers (click to filter)</span>
                 {hiddenLayers.size > 0 && (
@@ -648,10 +727,10 @@ function LineageCanvasInner({ onOpenAddTable }: LineageCanvasInnerProps) {
           <button
             type="button"
             onClick={() => setLegendOpen(!legendOpen)}
-            className={`inline-flex h-8 items-center gap-1.5 rounded-xl border px-3 text-xs font-medium shadow-xl backdrop-blur-md transition ${
+            className={`inline-flex h-8 items-center gap-1.5 rounded-xl border px-3 text-xs font-medium shadow-lg transition ${
               hiddenLayers.size > 0
                 ? 'border-[var(--accent)] bg-[var(--accent-soft)] text-[var(--accent-text)]'
-                : 'border-[var(--border-hairline)] bg-[var(--bg-hud)] text-[var(--text-primary)] hover:border-[var(--border-strong)]'
+                : 'border-[var(--border-hairline)] bg-[var(--bg-surface)]/95 text-[var(--text-primary)] hover:border-[var(--border-strong)]'
             }`}
           >
             <Layers className="h-3.5 w-3.5" />
@@ -668,10 +747,10 @@ function LineageCanvasInner({ onOpenAddTable }: LineageCanvasInnerProps) {
             type="button"
             id="btn-toggle-all-cols"
             onClick={() => (allColsExpanded ? collapseAllColumns() : expandAllColumns())}
-            className={`inline-flex h-8 items-center gap-1.5 rounded-xl border px-3 text-xs font-medium shadow-xl backdrop-blur-md transition ${
+            className={`inline-flex h-8 items-center gap-1.5 rounded-xl border px-3 text-xs font-medium shadow-lg transition ${
               allColsExpanded
                 ? 'border-[var(--accent)] bg-[var(--accent-soft)] text-[var(--accent-text)]'
-                : 'border-[var(--border-hairline)] bg-[var(--bg-hud)] text-[var(--text-primary)] hover:border-[var(--border-strong)]'
+                : 'border-[var(--border-hairline)] bg-[var(--bg-surface)]/95 text-[var(--text-primary)] hover:border-[var(--border-strong)]'
             }`}
             title={
               allColsExpanded
@@ -753,24 +832,41 @@ function LineageCanvasInner({ onOpenAddTable }: LineageCanvasInnerProps) {
       )}
 
       {/* Edge Hover Transformation Pill */}
-      {hoveredEdge && activeEdgeHover && (
-        <div
-          style={{
-            left: Math.min(window.innerWidth - 330, hoveredEdge.x + 14),
-            top: Math.min(window.innerHeight - 100, hoveredEdge.y + 14)
-          }}
-          className="pointer-events-none fixed z-50 max-w-xs rounded-xl border border-[var(--border-strong)] bg-[var(--bg-hud)] p-2.5 text-xs shadow-2xl backdrop-blur-md"
-        >
-          <div className="font-[var(--font-mono)] text-[11px] font-semibold text-[var(--accent-text)]">
-            {activeEdgeHover.fromNode}.{activeEdgeHover.fromCol || '*'} → {activeEdgeHover.toNode}.
-            {activeEdgeHover.toCol || '*'}
-          </div>
-          {activeEdgeHover.note && (
-            <div className="mt-1 text-[11px] leading-snug text-[var(--text-secondary)]">
-              {activeEdgeHover.note}
-            </div>
-          )}
+      <EdgeHoverTooltip edges={model.edges} />
+    </div>
+  );
+}
+
+function EdgeHoverTooltip({ edges }: { edges: LineageEdge[] }) {
+  const hoveredEdge = useLineageStore(s => s.hoveredEdge);
+  if (!hoveredEdge) return null;
+  const edge = edges[hoveredEdge.idx];
+  if (!edge) return null;
+  const isBundled = (hoveredEdge.bundleCount || 1) > 1;
+
+  return (
+    <div
+      style={{
+        left: Math.min(window.innerWidth - 330, hoveredEdge.x + 14),
+        top: Math.min(window.innerHeight - 100, hoveredEdge.y + 14)
+      }}
+      className="pointer-events-none fixed z-50 max-w-xs rounded-xl border border-[var(--border-strong)] bg-[var(--bg-hud)] p-2.5 text-xs shadow-2xl backdrop-blur-md"
+    >
+      <div className="font-[var(--font-mono)] text-[11px] font-semibold text-[var(--accent-text)]">
+        {isBundled
+          ? `${edge.fromNode} → ${edge.toNode}`
+          : `${edge.fromNode}.${edge.fromCol || '*'} → ${edge.toNode}.${edge.toCol || '*'}`}
+      </div>
+      {isBundled ? (
+        <div className="mt-1 text-[11px] leading-snug text-[var(--text-secondary)]">
+          {hoveredEdge.bundleCount} column links (expand a table to inspect columns)
         </div>
+      ) : (
+        edge.note && (
+          <div className="mt-1 text-[11px] leading-snug text-[var(--text-secondary)]">
+            {edge.note}
+          </div>
+        )
       )}
     </div>
   );
@@ -782,4 +878,18 @@ export function LineageCanvas({ onOpenAddTable }: { onOpenAddTable: () => void }
       <LineageCanvasInner onOpenAddTable={onOpenAddTable} />
     </ReactFlowProvider>
   );
+}
+
+function ViewportLodSync({ onLowDetailChange }: { onLowDetailChange: (low: boolean) => void }) {
+  const lastLowRef = useRef<boolean | null>(null);
+  useOnViewportChange({
+    onChange: vp => {
+      const nextLow = vp.zoom < 0.42;
+      if (lastLowRef.current !== nextLow) {
+        lastLowRef.current = nextLow;
+        onLowDetailChange(nextLow);
+      }
+    }
+  });
+  return null;
 }

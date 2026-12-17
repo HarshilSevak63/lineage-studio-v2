@@ -8,6 +8,7 @@ export * from './parsers/dbtSchemaParser';
 export * from './parsers/dbtManifestParser';
 export * from './parsers/adfParser';
 export * from './parsers/platformExtractParser';
+export * from './parsers/synapseDumpParser';
 export * from './parsers/normalizeModel';
 export * from './layout/autoLayout';
 export * from './graph/traversal';

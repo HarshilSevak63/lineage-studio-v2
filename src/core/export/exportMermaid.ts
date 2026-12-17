@@ -40,7 +40,7 @@ export function buildMermaidCode(
   let edgeCount = 0;
   model.edges.forEach((ed, idx) => {
     if (!visibleIds.has(ed.fromNode) || !visibleIds.has(ed.toNode)) return;
-    if (hs.mode === 'node' || hs.mode === 'col') {
+    if (hideUnrelated && (hs.mode === 'node' || hs.mode === 'col' || hs.mode === 'search')) {
       if (!hs.upEdges.has(idx) && !hs.downEdges.has(idx)) return;
     }
     const arrow = ed.dotted ? '-.->' : '-->';

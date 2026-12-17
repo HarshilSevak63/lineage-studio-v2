@@ -2,6 +2,7 @@ import { create } from 'zustand';
 import { temporal } from 'zundo';
 import {
   autoLayout,
+  COL_GAP,
   computeModelDiff,
   decodeShareHash,
   getKeyColumns,
@@ -33,6 +34,7 @@ export interface EdgeTooltipHover {
   idx: number;
   x: number;
   y: number;
+  bundleCount?: number;
 }
 
 export interface ToastNotice {
@@ -43,7 +45,12 @@ export interface ToastNotice {
 
 export interface LineageStoreState {
   model: LineageModel;
+  // The canvas always reflects appliedSource, even while the editor contains invalid text.
+  appliedSource: string;
   sourceText: string;
+  sharedPreview: boolean;
+  saveFailed: boolean;
+  saveSharedDraft: () => void;
   activePreset: PresetKey | null;
   theme: ThemeMode;
   statusMessage: string;
@@ -91,7 +98,8 @@ export interface LineageStoreState {
   applySourceText: (
     text?: string,
     forceRelayout?: boolean,
-    savedPositions?: Record<string, { x: number; y: number }> | null
+    savedPositions?: Record<string, { x: number; y: number }> | null,
+    preset?: PresetKey | null
   ) => boolean;
   relayout: () => void;
   autoLinkDbt: () => void;
@@ -175,12 +183,28 @@ let toastSeq = 1;
 let toastTimer: ReturnType<typeof setTimeout> | null = null;
 let draftTimer: ReturnType<typeof setTimeout> | null = null;
 
-function persistDraftToStorage(
-  sourceText: string,
-  model: LineageModel,
-  activePreset: PresetKey | null,
-  editorOpen: boolean
-): void {
+function resetDiagramView() {
+  return {
+    selectedNodeId: null,
+    hoveredNodeId: null,
+    selectedCol: null,
+    selectedEdgeIdx: null,
+    hoveredEdge: null,
+    pinnedTooltipNodeId: null,
+    hiddenLayers: new Set<string>(),
+    hiddenNodes: new Set<string>(),
+    maxHops: Infinity,
+    searchQuery: '',
+    nodeColModes: {},
+    diffState: null,
+    drawerOpen: false,
+    progressiveEnabled: false,
+    revealedMaxTier: 0
+  };
+}
+
+function persistDraftToStorage(state: LineageStoreState): boolean {
+  const { appliedSource, sourceText, model, activePreset, editorOpen } = state;
   try {
     const positions: Record<string, { x: number; y: number }> = {};
     model.tables.forEach(t => {
@@ -191,15 +215,17 @@ function persistDraftToStorage(
     localStorage.setItem(
       DRAFT_KEY,
       JSON.stringify({
-        source: sourceText,
+        source: appliedSource,
+        pending: sourceText === appliedSource ? undefined : sourceText,
         positions,
         preset: activePreset,
         editorOpen,
         updatedAt: Date.now()
       })
     );
+    return true;
   } catch {
-    // Ignore storage quota or SSR errors
+    return false;
   }
 }
 
@@ -263,23 +289,23 @@ export const useLineageStore = create<LineageStoreState>()(
         nextPreset: PresetKey | null = null
       ) => {
         const serialized = JSON.stringify(serializeModelToRaw(nextModel), null, 2);
-        const editorOpen = get().editorOpen;
-        clearShareHashIfAny();
-        persistDraftToStorage(serialized, nextModel, nextPreset, editorOpen);
         set({
           model: nextModel,
+          appliedSource: serialized,
           sourceText: serialized,
           activePreset: nextPreset,
           statusMessage,
-          statusKind: 'ok',
-          autosaveBadge: 'Saved locally',
-          autosaveSaved: true
+          statusKind: 'ok'
         });
       };
 
       return {
         model: EMPTY_MODEL,
+        appliedSource: '',
         sourceText: '',
+        sharedPreview: false,
+        saveFailed: false,
+        saveSharedDraft: () => set({ sharedPreview: false }),
         activePreset: 'ecommerce',
         theme: 'dark',
         statusMessage: '',
@@ -287,32 +313,16 @@ export const useLineageStore = create<LineageStoreState>()(
         autosaveBadge: '',
         autosaveSaved: true,
 
-        selectedNodeId: null,
-        hoveredNodeId: null,
-        selectedCol: null,
-        selectedEdgeIdx: null,
-        hoveredEdge: null,
-        pinnedTooltipNodeId: null,
-
-        hiddenLayers: new Set(),
-        hiddenNodes: new Set(),
-        maxHops: Infinity,
+        ...resetDiagramView(),
         hideUnrelated: true,
-        searchQuery: '',
-        nodeColModes: {},
 
         editMode: false,
         lockedDrag: false,
         editorOpen: false,
-        drawerOpen: false,
         minimapCollapsed: false,
         legendOpen: false,
         commandPaletteOpen: false,
         shareModalUrl: null,
-        progressiveEnabled: false,
-        revealedMaxTier: 0,
-
-        diffState: null,
         toast: null,
         initialized: false,
         viewportFitNonce: 0,
@@ -334,11 +344,12 @@ export const useLineageStore = create<LineageStoreState>()(
           if (typeof window !== 'undefined' && window.location.hash.startsWith('#d=')) {
             try {
               const decoded = await decodeShareHash(window.location.hash);
-              if (decoded) {
-                get().applySourceText(decoded, false, null);
+              if (decoded && get().applySourceText(decoded, false, null)) {
                 useLineageStore.temporal.getState().clear();
                 set({
                   activePreset: null,
+                  sharedPreview: true,
+                  autosaveSaved: false,
                   autosaveBadge: 'Shared URL',
                   statusMessage: 'Loaded diagram from shared URL',
                   statusKind: 'ok',
@@ -359,23 +370,30 @@ export const useLineageStore = create<LineageStoreState>()(
             if (rawDraft) {
               const draft = JSON.parse(rawDraft) as {
                 source?: string;
+                pending?: string;
                 positions?: Record<string, { x: number; y: number }>;
                 preset?: PresetKey | null;
                 editorOpen?: boolean;
               };
-              if (draft && typeof draft.source === 'string' && draft.source.trim()) {
+              if (draft && typeof draft.source === 'string') {
                 const ok = get().applySourceText(draft.source, false, draft.positions || null);
-                if (ok) {
-                  useLineageStore.temporal.getState().clear();
-                  set({
-                    activePreset: draft.preset ?? null,
-                    editorOpen: typeof draft.editorOpen === 'boolean' ? draft.editorOpen : false,
-                    autosaveBadge: 'Restored draft',
-                    autosaveSaved: true,
-                    initialized: true
-                  });
-                  return;
-                }
+                // Older drafts may have stored unfinished text as the only source.
+                const pending = draft.pending ?? (ok ? undefined : draft.source);
+                const hasPending = typeof pending === 'string';
+                useLineageStore.temporal.getState().clear();
+                set({
+                  activePreset: ok ? draft.preset ?? null : null,
+                  editorOpen: hasPending || draft.editorOpen === true,
+                  ...(hasPending ? {
+                    sourceText: pending,
+                    statusMessage: 'Recovered unapplied edits. Use Apply to update the diagram.',
+                    statusKind: 'info'
+                  } : {}),
+                  autosaveBadge: 'Restored draft',
+                  autosaveSaved: true,
+                  initialized: true
+                });
+                return;
               }
             }
           } catch {
@@ -412,34 +430,19 @@ export const useLineageStore = create<LineageStoreState>()(
         setStatus: (message, kind = 'info') => set({ statusMessage: message, statusKind: kind }),
 
         loadPreset: key => {
-          clearShareHashIfAny();
-          const src = getPresetSource(key);
-          get().applySourceText(src, true, null);
-          persistDraftToStorage(src, get().model, key, get().editorOpen);
-          set({
-            activePreset: key,
-            autosaveBadge: 'Saved locally',
-            autosaveSaved: true
-          });
+          get().applySourceText(getPresetSource(key), true, null, key);
         },
 
         setSourceDraft: text => {
-          clearShareHashIfAny();
           set({
             sourceText: text,
             activePreset: null,
             autosaveBadge: 'Editing...',
             autosaveSaved: false
           });
-          if (draftTimer) clearTimeout(draftTimer);
-          draftTimer = setTimeout(() => {
-            const st = get();
-            persistDraftToStorage(st.sourceText, st.model, st.activePreset, st.editorOpen);
-            set({ autosaveBadge: 'Saved locally', autosaveSaved: true });
-          }, 400);
         },
 
-        applySourceText: (text, forceRelayout = false, savedPositions = null) => {
+        applySourceText: (text, forceRelayout = false, savedPositions = null, preset = null) => {
           const src = text ?? get().sourceText;
           try {
             const next = parseSource(src);
@@ -464,29 +467,16 @@ export const useLineageStore = create<LineageStoreState>()(
             const warn = next.skippedEdges
               ? ` (${next.skippedEdges} skipped edge ref${next.skippedEdges > 1 ? 's' : ''})`
               : '';
-            const tiers = next.tables.map(t => getTableEffectiveTier(t));
-            const minTier = tiers.length ? Math.min(...tiers) : 0;
             set(state => ({
               model: next,
+              appliedSource: nextText,
               sourceText: nextText,
-              selectedNodeId: null,
-              hoveredNodeId: null,
-              selectedCol: null,
-              selectedEdgeIdx: null,
-              hoveredEdge: null,
-              pinnedTooltipNodeId: null,
-              hiddenLayers: new Set(),
-              hiddenNodes: new Set(),
-              maxHops: Infinity,
-              nodeColModes: {},
-              diffState: null,
-              drawerOpen: false,
-              revealedMaxTier: minTier,
+              activePreset: preset,
+              ...resetDiagramView(),
               statusMessage: `Rendered ${next.tables.length} tables · ${next.edges.length} edges (${next._format})${warn}`,
               statusKind: 'ok',
               viewportFitNonce: state.viewportFitNonce + 1
             }));
-            persistDraftToStorage(nextText, next, get().activePreset, get().editorOpen);
             return true;
           } catch (err) {
             set({
@@ -504,9 +494,9 @@ export const useLineageStore = create<LineageStoreState>()(
           });
           autoLayout(next, true, get().nodeColModes);
           const nextText = JSON.stringify(serializeModelToRaw(next), null, 2);
-          persistDraftToStorage(nextText, next, get().activePreset, get().editorOpen);
           set(state => ({
             model: next,
+            appliedSource: nextText,
             sourceText: nextText,
             statusMessage: 'Auto-layout re-applied',
             statusKind: 'ok',
@@ -552,14 +542,12 @@ export const useLineageStore = create<LineageStoreState>()(
           };
           const nextModel = normalizeModel(nextRaw);
           autoLayout(nextModel, true);
-          const nextText = JSON.stringify(nextRaw, null, 2);
           commitModelMutation(
             nextModel,
             `dbt Link: ${reclassified} layer updates · +${addedEdges} inferred links`,
             null
           );
           set(state => ({
-            sourceText: nextText,
             viewportFitNonce: state.viewportFitNonce + 1
           }));
           get().showToast(
@@ -836,11 +824,7 @@ export const useLineageStore = create<LineageStoreState>()(
           set({ editMode: next });
         },
         setLockedDrag: locked => set({ lockedDrag: locked }),
-        setEditorOpen: open => {
-          set({ editorOpen: open });
-          const st = get();
-          persistDraftToStorage(st.sourceText, st.model, st.activePreset, open);
-        },
+        setEditorOpen: open => set({ editorOpen: open }),
         setDrawerOpen: open => set({ drawerOpen: open }),
         setMinimapCollapsed: collapsed => set({ minimapCollapsed: collapsed }),
         setLegendOpen: open => set({ legendOpen: open }),
@@ -926,7 +910,7 @@ export const useLineageStore = create<LineageStoreState>()(
             notes: '',
             cols,
             rank: null,
-            x: maxX + 120,
+            x: next.tables.length ? maxX + COL_GAP : 40,
             y: 80,
             _manual: true
           };
@@ -1054,22 +1038,14 @@ export const useLineageStore = create<LineageStoreState>()(
           const next = normalizeModel(raw);
           autoLayout(next, true);
           const nextText = JSON.stringify(serializeModelToRaw(next), null, 2);
-          clearShareHashIfAny();
-          persistDraftToStorage(nextText, next, null, get().editorOpen);
           set(state => ({
             model: next,
+            appliedSource: nextText,
             sourceText: nextText,
             activePreset: null,
-            selectedNodeId: null,
-            selectedCol: null,
-            selectedEdgeIdx: null,
-            hiddenNodes: new Set(),
-            nodeColModes: {},
-            diffState: null,
+            ...resetDiagramView(),
             statusMessage: `Imported ${next.tables.length} tables · ${next.edges.length} edges`,
             statusKind: 'ok',
-            autosaveBadge: 'Saved locally',
-            autosaveSaved: true,
             viewportFitNonce: state.viewportFitNonce + 1
           }));
           get().showToast(
@@ -1083,10 +1059,9 @@ export const useLineageStore = create<LineageStoreState>()(
           const next = normalizeModel(summary.mergedRaw);
           autoLayout(next, false, get().nodeColModes);
           const nextText = JSON.stringify(summary.mergedRaw, null, 2);
-          clearShareHashIfAny();
-          persistDraftToStorage(nextText, next, null, get().editorOpen);
           set(state => ({
             model: next,
+            appliedSource: nextText,
             sourceText: nextText,
             activePreset: null,
             selectedNodeId: null,
@@ -1097,8 +1072,6 @@ export const useLineageStore = create<LineageStoreState>()(
             diffState: null,
             statusMessage: `Merged import: +${summary.addedTables} tables, +${summary.addedEdges} edges (Total ${next.tables.length} · ${next.edges.length})`,
             statusKind: 'ok',
-            autosaveBadge: 'Saved locally',
-            autosaveSaved: true,
             viewportFitNonce: state.viewportFitNonce + 1
           }));
           get().showToast(
@@ -1140,10 +1113,46 @@ export const useLineageStore = create<LineageStoreState>()(
       limit: 40,
       partialize: state => ({
         model: state.model,
-        sourceText: state.sourceText,
+        appliedSource: state.appliedSource,
+        sourceText: state.appliedSource,
         activePreset: state.activePreset
       }),
       equality: (past, current) => past.model === current.model
     }
   )
 );
+
+function saveCurrentDraft() {
+  draftTimer = null;
+  const state = useLineageStore.getState();
+  if (!state.initialized || state.sharedPreview) return;
+  const saved = persistDraftToStorage(state);
+  useLineageStore.setState({
+    saveFailed: !saved,
+    autosaveSaved: saved,
+    autosaveBadge: !saved ? 'Save failed' :
+      state.sourceText === state.appliedSource ? 'Saved locally' : 'Draft saved'
+  });
+}
+
+// Observe committed changes here so Zundo's undo/redo and ordinary edits take
+// the same path. Reading a link or restoring the initial model never writes.
+useLineageStore.subscribe((state, previous) => {
+  if (!state.initialized || !previous.initialized) return;
+  const committed = state.appliedSource !== previous.appliedSource ||
+    state.sharedPreview !== previous.sharedPreview ||
+    (state.model !== previous.model && useLineageStore.temporal.getState().isTracking);
+  const typing = state.sourceText !== previous.sourceText;
+  if (!committed && !typing && state.editorOpen === previous.editorOpen) return;
+  if (draftTimer) clearTimeout(draftTimer);
+  draftTimer = null;
+  if (state.sharedPreview) {
+    if (state.autosaveSaved || state.autosaveBadge !== 'Shared URL') {
+      useLineageStore.setState({ autosaveSaved: false, autosaveBadge: 'Shared URL' });
+    }
+    return;
+  }
+  if (committed || typing) clearShareHashIfAny();
+  if (typing && !committed) draftTimer = setTimeout(saveCurrentDraft, 400);
+  else saveCurrentDraft();
+});

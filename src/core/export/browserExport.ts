@@ -3,6 +3,7 @@ import {
   buildMermaidCode,
   computeHighlightState,
   encodeSharePayload,
+  isTableVisible,
   serializeModelToRaw,
   slugifyFilename
 } from '../../core';
@@ -39,12 +40,15 @@ function getExportContext() {
   const hs = computeHighlightState(model, {
     selectedCol: st.selectedCol,
     selectedNodeId: st.selectedNodeId,
-    hoveredNodeId: st.hoveredNodeId,
+    hoveredNodeId: null,
     searchQuery: st.searchQuery,
     hiddenLayers: st.hiddenLayers,
     maxHops: st.maxHops
   });
-  return { st, model, hs };
+  // Preserve edge indexes used by the trace. Both exporters restrict endpoints
+  // to the visible tables before drawing their connections.
+  const tables = model.tables.filter(table => isTableVisible(table, st));
+  return { st, model: { ...model, tables }, hs };
 }
 
 export function triggerDownload(blob: Blob, filename: string): void {

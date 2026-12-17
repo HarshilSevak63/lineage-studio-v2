@@ -1,13 +1,16 @@
 import { describe, expect, it } from 'vitest';
 import {
   STATIC_EXTRACTOR_QUERIES,
+  autoLayout,
   isAdfObj,
   isCatalogRowArray,
   looksLikeCatalogCsv,
+  looksLikeSynapseInfoSchemaDump,
   mergeParsedIntoExisting,
   normalizeModel,
   parseAdfJson,
-  parseImportTextToRaw
+  parseImportTextToRaw,
+  parseSource
 } from '../index';
 
 describe('Static Platform Catalog Extractors (SSMS / Snowflake / Databricks)', () => {
@@ -227,6 +230,8 @@ describe('Azure Data Factory (ADF) Parser & Cross-Platform End-to-End Merge', ()
     expect(model.byId.get('dbo.orders')?.platform).toBe('ssms');
     expect(model.byId.get('adf_pl.pl_ssms_to_snowflake')?.platform).toBe('adf');
     expect(model.byId.get('MARTS.mart_orders')?.platform).toBe('snowflake');
+    expect(model.byId.get('RAW.raw_orders')?.cols.find(c => c.name === 'order_id'))
+      .toMatchObject({ dataType: 'NUMBER', isPk: true });
 
     // SSMS -> ADF Pipeline -> Snowflake dataset -> Snowflake Mart
     expect(
@@ -274,5 +279,116 @@ describe('Azure Data Factory (ADF) Parser & Cross-Platform End-to-End Merge', ()
     expect(
       model.edges.some(e => e.fromNode === 'RAW.CUSTOMERS' && e.toNode === 'MARTS.VW_ORDER_SUMMARY')
     ).toBe(true);
+  });
+
+  it('parses Synapse Source_ViewRow_Data INFORMATION_SCHEMA CSV dumps with views, keys, and column lineage', () => {
+    const q = (s: string) => `"${s.replace(/"/g, '""')}"`;
+    const dump = [
+      '\u200BSource_ViewRow_Data',
+      q('TABLES\u00A0TABLE_CATALOG: DemoWH | TABLE_SCHEMA: SCCD_S | TABLE_NAME: STG_SITE | TABLE_TYPE: BASE TABLE'.replace('TABLES\u00A0', 'TABLESTABLE_CATALOG: DemoWH | ').replace('TABLE_CATALOG: DemoWH | TABLE_CATALOG: DemoWH', 'TABLE_CATALOG: DemoWH')),
+      q('TABLESTABLE_CATALOG: DemoWH | TABLE_SCHEMA: SCMAIN_T | TABLE_NAME: D_SITE | TABLE_TYPE: BASE TABLE'),
+      q('TABLESTABLE_CATALOG: DemoWH | TABLE_SCHEMA: SCMAIN_V | TABLE_NAME: D_SITE | TABLE_TYPE: VIEW'),
+      q('TABLESTABLE_CATALOG: DemoWH | TABLE_SCHEMA: SCCD_V | TABLE_NAME: RPT_SITE | TABLE_TYPE: VIEW'),
+      q('TABLESTABLE_CATALOG: DemoWH | TABLE_SCHEMA: SCCD_W | TABLE_NAME: WRK_AUDIT | TABLE_TYPE: VIEW'),
+      q('COLUMNS\u200BTABLE_CATALOG: DemoWH | TABLE_SCHEMA: SCCD_S | TABLE_NAME: STG_SITE | COLUMN_NAME: SITE_ID | ORDINAL_POSITION: 1 | DATA_TYPE: int | CHARACTER_MAXIMUM_LENGTH: NULL | NUMERIC_PRECISION: 10 | NUMERIC_SCALE: 0 | IS_NULLABLE: NO'),
+      q('COLUMNSTABLE_CATALOG: DemoWH | TABLE_SCHEMA: SCCD_S | TABLE_NAME: STG_SITE | COLUMN_NAME: RAW_SITE_NM | ORDINAL_POSITION: 2 | DATA_TYPE: varchar | CHARACTER_MAXIMUM_LENGTH: 250 | NUMERIC_PRECISION: NULL | NUMERIC_SCALE: NULL | IS_NULLABLE: YES'),
+      q('COLUMNSTABLE_CATALOG: DemoWH | TABLE_SCHEMA: SCMAIN_T | TABLE_NAME: D_SITE | COLUMN_NAME: SITE_ID | ORDINAL_POSITION: 1 | DATA_TYPE: int | CHARACTER_MAXIMUM_LENGTH: NULL | NUMERIC_PRECISION: 10 | NUMERIC_SCALE: 0 | IS_NULLABLE: NO'),
+      q('COLUMNSTABLE_CATALOG: DemoWH | TABLE_SCHEMA: SCMAIN_T | TABLE_NAME: D_SITE | COLUMN_NAME: REGION_ID | ORDINAL_POSITION: 2 | DATA_TYPE: decimal | CHARACTER_MAXIMUM_LENGTH: NULL | NUMERIC_PRECISION: 18 | NUMERIC_SCALE: 2 | IS_NULLABLE: NO'),
+      q('COLUMNSTABLE_CATALOG: DemoWH | TABLE_SCHEMA: SCMAIN_V | TABLE_NAME: D_SITE | COLUMN_NAME: SITE_ID | ORDINAL_POSITION: 1 | DATA_TYPE: int | CHARACTER_MAXIMUM_LENGTH: NULL | NUMERIC_PRECISION: 10 | NUMERIC_SCALE: 0 | IS_NULLABLE: NO'),
+      q('COLUMNSTABLE_CATALOG: DemoWH | TABLE_SCHEMA: SCMAIN_V | TABLE_NAME: D_SITE | COLUMN_NAME: REGION_ID | ORDINAL_POSITION: 2 | DATA_TYPE: decimal | CHARACTER_MAXIMUM_LENGTH: NULL | NUMERIC_PRECISION: 18 | NUMERIC_SCALE: 2 | IS_NULLABLE: NO'),
+      q('COLUMNSTABLE_CATALOG: DemoWH | TABLE_SCHEMA: SCCD_V | TABLE_NAME: RPT_SITE | COLUMN_NAME: SITE_ID | ORDINAL_POSITION: 1 | DATA_TYPE: int | CHARACTER_MAXIMUM_LENGTH: NULL | NUMERIC_PRECISION: 10 | NUMERIC_SCALE: 0 | IS_NULLABLE: NO'),
+      q('COLUMNSTABLE_CATALOG: DemoWH | TABLE_SCHEMA: SCCD_V | TABLE_NAME: RPT_SITE | COLUMN_NAME: CLEAN_SITE_NM | ORDINAL_POSITION: 2 | DATA_TYPE: varchar | CHARACTER_MAXIMUM_LENGTH: 250 | NUMERIC_PRECISION: NULL | NUMERIC_SCALE: NULL | IS_NULLABLE: YES'),
+      q('COLUMNSTABLE_CATALOG: DemoWH | TABLE_SCHEMA: SCCD_V | TABLE_NAME: RPT_SITE | COLUMN_NAME: NOTE_SQL | ORDINAL_POSITION: 3 | DATA_TYPE: varchar | CHARACTER_MAXIMUM_LENGTH: 250 | NUMERIC_PRECISION: NULL | NUMERIC_SCALE: NULL | IS_NULLABLE: YES'),
+      q('COLUMNSTABLE_CATALOG: DemoWH | TABLE_SCHEMA: SCCD_W | TABLE_NAME: WRK_AUDIT | COLUMN_NAME: AUDIT_TXT | ORDINAL_POSITION: 1 | DATA_TYPE: varchar | CHARACTER_MAXIMUM_LENGTH: 100 | NUMERIC_PRECISION: NULL | NUMERIC_SCALE: NULL | IS_NULLABLE: NO'),
+      q('TABLE_CONSTRAINTSCONSTRAINT_CATALOG: DemoWH | CONSTRAINT_SCHEMA: SCMAIN_T | CONSTRAINT_NAME: PK_D_SITE | TABLE_SCHEMA: SCMAIN_T | TABLE_NAME: D_SITE | CONSTRAINT_TYPE: PRIMARY KEY'),
+      q('TABLE_CONSTRAINTSCONSTRAINT_CATALOG: DemoWH | CONSTRAINT_SCHEMA: SCMAIN_T | CONSTRAINT_NAME: FK_D_SITE_REG | TABLE_SCHEMA: SCMAIN_T | TABLE_NAME: D_SITE | CONSTRAINT_TYPE: FOREIGN KEY'),
+      q('KEY_COLUMN_USAGECONSTRAINT_CATALOG: DemoWH | CONSTRAINT_SCHEMA: SCMAIN_T | CONSTRAINT_NAME: PK_D_SITE | TABLE_SCHEMA: SCMAIN_T | TABLE_NAME: D_SITE | COLUMN_NAME: SITE_ID | ORDINAL_POSITION: 1'),
+      q('KEY_COLUMN_USAGECONSTRAINT_CATALOG: DemoWH | CONSTRAINT_SCHEMA: SCMAIN_T | CONSTRAINT_NAME: FK_D_SITE_REG | TABLE_SCHEMA: SCMAIN_T | TABLE_NAME: D_SITE | COLUMN_NAME: REGION_ID | ORDINAL_POSITION: 2'),
+      q('VIEW_COLUMN_USAGEVIEW_CATALOG: DemoWH | VIEW_SCHEMA: SCMAIN_V | VIEW_NAME: D_SITE | TABLE_CATALOG: DemoWH | TABLE_SCHEMA: SCMAIN_T | TABLE_NAME: D_SITE | COLUMN_NAME: SITE_ID'),
+      q('VIEW_COLUMN_USAGEVIEW_CATALOG: DemoWH | VIEW_SCHEMA: SCMAIN_V | VIEW_NAME: D_SITE | TABLE_CATALOG: DemoWH | TABLE_SCHEMA: SCMAIN_T | TABLE_NAME: D_SITE | COLUMN_NAME: REGION_ID'),
+      q('VIEW_COLUMN_USAGEVIEW_CATALOG: DemoWH | VIEW_SCHEMA: SCCD_V | VIEW_NAME: RPT_SITE | TABLE_CATALOG: DemoWH | TABLE_SCHEMA: SCCD_S | TABLE_NAME: STG_SITE | COLUMN_NAME: SITE_ID'),
+      q('VIEW_COLUMN_USAGEVIEW_CATALOG: DemoWH | VIEW_SCHEMA: SCCD_V | VIEW_NAME: RPT_SITE | TABLE_CATALOG: DemoWH | TABLE_SCHEMA: SCCD_S | TABLE_NAME: STG_SITE | COLUMN_NAME: RAW_SITE_NM'),
+      q('VIEW_COLUMN_USAGEVIEW_CATALOG: DemoWH | VIEW_SCHEMA: SCCD_V | VIEW_NAME: RPT_SITE | TABLE_CATALOG: DemoWH | TABLE_SCHEMA: SCMAIN_V | TABLE_NAME: D_SITE | COLUMN_NAME: SITE_ID'),
+      q('VIEW_TABLE_USAGEVIEW_CATALOG: DemoWH | VIEW_SCHEMA: SCCD_W | VIEW_NAME: WRK_AUDIT | TABLE_CATALOG: DemoWH | TABLE_SCHEMA: SCCD_S | TABLE_NAME: STG_SITE'),
+      q('VIEWSTABLE_CATALOG: DemoWH | TABLE_SCHEMA: SCMAIN_V | TABLE_NAME: D_SITE | VIEW_DEFINITION: CREATE VIEW SCMAIN_V.D_SITE AS\u00A0SELECT * FROM SCMAIN_T.D_SITE'),
+      q("VIEWSTABLE_CATALOG: DemoWH | TABLE_SCHEMA: SCCD_V | TABLE_NAME: RPT_SITE | VIEW_DEFINITION: CREATE VIEW SCCD_V.RPT_SITE AS SELECT d.SITE_ID, COALESCE(s.RAW_SITE_NM, 'UNKNOWN') AS CLEAN_SITE_NM, 'SELECT * FROM SCMAIN_T.D_SITE' AS NOTE_SQL FROM SCMAIN_V.D_SITE d JOIN SCCD_S.STG_SITE s ON d.SITE_ID = s.SITE_ID")
+    ].join('\n');
+
+    expect(looksLikeCatalogCsv(dump)).toBe(false);
+    expect(looksLikeSynapseInfoSchemaDump(dump)).toBe(true);
+
+    const raw = parseImportTextToRaw(dump);
+    const model = normalizeModel(raw);
+    autoLayout(model, true);
+
+    expect(model.tables).toHaveLength(5);
+    expect(model.byId.get('SCMAIN_T.D_SITE')?.platform).toBe('synapse');
+    expect(model.byId.get('SCMAIN_T.D_SITE')?.cols.find(c => c.name === 'SITE_ID')?.isPk).toBe(true);
+    expect(model.byId.get('SCMAIN_T.D_SITE')?.cols.find(c => c.name === 'REGION_ID')).toMatchObject({
+      dataType: 'decimal(18,2)',
+      isFk: true
+    });
+    expect(model.byId.get('SCCD_S.STG_SITE')?.cols.find(c => c.name === 'RAW_SITE_NM')?.dataType).toBe(
+      'varchar(250)'
+    );
+
+    // Column lineage across duplicate table names & AS rename
+    expect(
+      model.edges.some(
+        e =>
+          e.fromNode === 'SCMAIN_T.D_SITE' &&
+          e.fromCol === 'SITE_ID' &&
+          e.toNode === 'SCMAIN_V.D_SITE' &&
+          e.toCol === 'SITE_ID'
+      )
+    ).toBe(true);
+    expect(
+      model.edges.some(
+        e =>
+          e.fromNode === 'SCCD_S.STG_SITE' &&
+          e.fromCol === 'RAW_SITE_NM' &&
+          e.toNode === 'SCCD_V.RPT_SITE' &&
+          e.toCol === 'CLEAN_SITE_NM'
+      )
+    ).toBe(true);
+    // Table-level VIEW_TABLE_USAGE fallback when no column match exists
+    expect(
+      model.edges.some(
+        e => e.fromNode === 'SCCD_S.STG_SITE' && e.toNode === 'SCCD_W.WRK_AUDIT' && e.dotted
+      )
+    ).toBe(true);
+    // String literal SQL must NOT create SCMAIN_T.D_SITE -> SCCD_V.RPT_SITE direct edge
+    expect(
+      model.edges.some(e => e.fromNode === 'SCMAIN_T.D_SITE' && e.toNode === 'SCCD_V.RPT_SITE')
+    ).toBe(false);
+
+    // parseSource must also parse Synapse dumps directly (e.g. canvas drag-and-drop)
+    const viaParseSource = parseSource(dump);
+    expect(viaParseSource.tables).toHaveLength(5);
+
+    const multiline = dump.replace('AS SELECT d.SITE_ID,', 'AS\r\n SELECT d.SITE_ID,\r\n');
+    expect(parseSource(multiline).edges).toEqual(viaParseSource.edges);
+
+    const prior = normalizeModel({ tables: [{ id: 'OTHER.D_SITE', schema: 'OTHER', name: 'D_SITE' }] });
+    const merged = normalizeModel(mergeParsedIntoExisting(prior, raw).mergedRaw);
+    expect(merged.tables).toHaveLength(6);
+    expect(merged.byId.has('SCMAIN_T.D_SITE')).toBe(true);
+    expect(merged.byId.has('SCMAIN_V.D_SITE')).toBe(true);
+    expect(merged.edges.some(e => e.fromNode === e.toNode)).toBe(false);
+    expect(merged.edges.some(e => e.fromNode === 'SCMAIN_T.D_SITE' && e.toNode === 'SCMAIN_V.D_SITE')).toBe(true);
+  });
+
+  it('enriches existing columns without overwriting notes, keys or nullability', () => {
+    const prior = normalizeModel({ tables: [{ id: 'items', columns: [
+      { name: 'id', note: 'Local', tags: ['original'] }
+    ] }] });
+    const result = mergeParsedIntoExisting(prior, { tables: [{ id: 'items', columns: [
+      { name: 'id', note: 'Catalog', isPk: true, nullable: false, dataType: 'INT', tags: ['new'] },
+      { name: 'optional', nullable: true }
+    ] }] });
+    expect(normalizeModel(result.mergedRaw).tables[0].cols).toMatchObject([
+      { name: 'id', note: 'Local', isPk: true, nullable: false, dataType: 'INT', tags: ['original', 'new'] },
+      { name: 'optional', nullable: true }
+    ]);
   });
 });

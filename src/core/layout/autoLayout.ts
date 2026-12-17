@@ -1,8 +1,77 @@
 import { COL_GAP, getLayerTier, ROW_GAP } from '../layers';
-import type { ColumnViewMode, HighlightState, LineageEdge, LineageModel, TableNode } from '../types';
+import type { ColumnDef, ColumnViewMode, HighlightState, LineageEdge, LineageModel, TableNode } from '../types';
 
 export function getKeyColumns<T extends { isPk?: boolean; isFk?: boolean }>(cols: T[]): T[] {
   return cols.filter(c => c.isPk || c.isFk);
+}
+
+export interface VisibleColsFilterOpts {
+  colMode: ColumnViewMode;
+  hasKeys?: boolean;
+  searchQuery?: string;
+  selectedColName?: string | null;
+  upSet?: Set<string>;
+  downSet?: Set<string>;
+  addedColSet?: Set<string>;
+  removedColSet?: Set<string>;
+}
+
+/**
+ * Partition a table's columns into rendered rows vs collapsed/hidden columns.
+ */
+export function getVisibleColumnsForTable(
+  cols: ColumnDef[],
+  opts: VisibleColsFilterOpts
+): {
+  visibleCols: ColumnDef[];
+  hiddenCols: ColumnDef[];
+  extraRevealedSet: Set<string>;
+} {
+  if (opts.colMode === 'all') {
+    return {
+      visibleCols: cols,
+      hiddenCols: [],
+      extraRevealedSet: new Set<string>()
+    };
+  }
+
+  const hasKeys = opts.hasKeys ?? getKeyColumns(cols).length > 0;
+  const q = (opts.searchQuery || '').trim().toLowerCase();
+  const visible: ColumnDef[] = [];
+  const hidden: ColumnDef[] = [];
+  const extraNames = new Set<string>();
+
+  const showKeysBase = opts.colMode === 'keys';
+  const fallbackAllWhenNoKeys = showKeysBase && !hasKeys;
+
+  for (const col of cols) {
+    const isKey = Boolean(col.isPk || col.isFk);
+    const isBase = fallbackAllWhenNoKeys || (showKeysBase && isKey);
+    const isAutoMatched =
+      opts.selectedColName === col.name ||
+      Boolean(opts.upSet?.has(col.name)) ||
+      Boolean(opts.downSet?.has(col.name)) ||
+      Boolean(opts.addedColSet?.has(col.name)) ||
+      Boolean(opts.removedColSet?.has(col.name)) ||
+      Boolean(
+        q &&
+          (col.name.toLowerCase().includes(q) ||
+            (col.note || '').toLowerCase().includes(q))
+      );
+
+    if (isBase || isAutoMatched) {
+      visible.push(col);
+      if (!isBase && isAutoMatched) extraNames.add(col.name);
+    } else {
+      hidden.push(col);
+    }
+  }
+
+  return {
+    visibleCols: visible,
+    hiddenCols: hidden,
+    extraRevealedSet: extraNames
+  };
 }
 
 export function estimateNodeHeight(

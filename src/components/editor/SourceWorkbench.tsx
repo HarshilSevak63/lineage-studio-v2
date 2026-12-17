@@ -86,8 +86,11 @@ export function SourceWorkbench({ onOpenImport, onOpenDiff }: SourceWorkbenchPro
           return;
         }
       }
-      applySourceText(text, false, null);
-      showToast(`Loaded ${file.name}`, 'ok');
+      if (applySourceText(text, false, null)) {
+        showToast(`Loaded ${file.name}`, 'ok');
+      } else {
+        showToast(`Could not load ${file.name}. Check the workbench error.`, 'err');
+      }
     } catch (err) {
       setStatus(`File load error: ${(err as Error).message}`, 'err');
       showToast(`Error: ${(err as Error).message}`, 'err');

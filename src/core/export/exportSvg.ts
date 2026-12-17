@@ -1,4 +1,4 @@
-import { DEFAULT_VISIBLE_COLS, mixHex, NODE_W } from '../layers';
+import { DEFAULT_VISIBLE_COLS, mixHex, NODE_W, ROW_GAP } from '../layers';
 import type { HighlightState, LineageModel, TableNode, ThemeMode } from '../types';
 
 function escapeXml(str: unknown): string {
@@ -82,13 +82,19 @@ export function buildExportSvg(
   let maxX = -Infinity;
   let maxY = -Infinity;
 
-  const cards = visibleTables.map((t, i) => {
-    const x = t.x ?? 40 + i * 290;
-    const y = t.y ?? 40;
+  // Canvas positions may be for collapsed cards. Space the exported rows
+  // using their actual heights without moving the user's canvas.
+  const nextYByX = new Map<number, number>();
+  const orderedTables = visibleTables
+    .map((t, i) => ({ t, x: t.x ?? 40 + i * 290, top: t.y ?? 40 }))
+    .sort((a, b) => a.top - b.top);
+  const cards = orderedTables.map(({ t, x, top }) => {
+    const y = Math.max(top, nextYByX.get(x) ?? top);
     const visCols = t.cols.slice(0, DEFAULT_VISIBLE_COLS);
     const headerH = 48;
     const rowH = 26;
     const h = headerH + 6 + visCols.length * rowH + 6;
+    nextYByX.set(x, y + h + ROW_GAP);
     minX = Math.min(minX, x);
     minY = Math.min(minY, y);
     maxX = Math.max(maxX, x + NODE_W);

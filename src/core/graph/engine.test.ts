@@ -11,6 +11,7 @@ import {
   getColGraph,
   getDownstreamImpact,
   getEcommerceDataset,
+  isTableVisible,
   normalizeModel
 } from '../index';
 
@@ -209,5 +210,59 @@ describe('Domain autoLayout, traversal, diff & exporters', () => {
     expect(midPos.x).toBeLessThan(rptPos.x);
     expect(srcPos.y).toBe(midPos.y);
     expect(midPos.y).toBe(rptPos.y);
+  });
+
+  it('preserves a focused search on hover and exports only matching edges', () => {
+    const model = normalizeModel(getEcommerceDataset());
+    const hs = computeHighlightState(model, {
+      selectedCol: null,
+      selectedNodeId: null,
+      hoveredNodeId: 'fct_orders',
+      searchQuery: 'gross_amount',
+      hiddenLayers: new Set(),
+      maxHops: Infinity
+    });
+    expect(hs.mode).toBe('search');
+    const mmd = buildMermaidCode(model, hs, new Set(), true);
+    expect(mmd.tableCount).toBe(5);
+    expect(mmd.edgeCount).toBe(7);
+    expect(mmd.code).not.toContain('customer_id');
+    expect(buildMermaidCode(model, hs, new Set(), false).edgeCount).toBe(27);
+  });
+
+  it('uses progressive tiers and branch visibility consistently', () => {
+    const model = normalizeModel(getEcommerceDataset());
+    autoLayout(model, true);
+    const view = {
+      hiddenNodes: new Set(['src_fx']),
+      hiddenLayers: new Set<string>(),
+      progressiveEnabled: true,
+      revealedMaxTier: 0
+    };
+    const visible = () => model.tables.filter(t => isTableVisible(t, view)).map(t => t.id);
+    expect(visible()).toEqual(['src_orders', 'src_items']);
+    view.revealedMaxTier = 1;
+    expect(visible()).toContain('stg_orders');
+    view.hiddenLayers.add('staging');
+    expect(visible()).toEqual(['src_orders', 'src_items']);
+  });
+
+  it('spaces exported rows by their expanded height without mutating canvas positions', () => {
+    const model = normalizeModel(getEcommerceDataset());
+    autoLayout(model, true);
+    const before = model.tables.map(t => t.y);
+    const hs = computeHighlightState(model, {
+      selectedCol: null, selectedNodeId: null, hoveredNodeId: null,
+      searchQuery: '', hiddenLayers: new Set(), maxHops: Infinity
+    });
+    const { svgString } = buildExportSvg(model, hs, new Set(), true, 'dark');
+    const cards = [...svgString.matchAll(/<g opacity="[^"]+"><rect x="([\d.]+)" y="([\d.]+)" width="[\d.]+" height="([\d.]+)"/g)];
+    expect(cards).toHaveLength(8);
+    const bottom = new Map<string, number>();
+    for (const [, x, y, height] of cards) {
+      expect(Number(y)).toBeGreaterThan(bottom.get(x) ?? 0);
+      bottom.set(x, Number(y) + Number(height));
+    }
+    expect(model.tables.map(t => t.y)).toEqual(before);
   });
 });

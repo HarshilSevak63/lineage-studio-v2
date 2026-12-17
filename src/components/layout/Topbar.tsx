@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState } from 'react';
+import { useStore } from 'zustand';
 import {
   ChevronDown,
   Code2,
@@ -36,44 +37,16 @@ interface TopbarProps {
   onOpenMermaid: () => void;
 }
 
-export function Topbar({ onOpenImport, onOpenConnect, onOpenMermaid }: TopbarProps) {
-  const title = useLineageStore(s => s.model.title);
-  const tableCount = useLineageStore(s => s.model.tables.length);
-  const edgeCount = useLineageStore(s => s.model.edges.length);
+export function PresetSelectorBar() {
   const activePreset = useLineageStore(s => s.activePreset);
-  const editorOpen = useLineageStore(s => s.editorOpen);
-  const editMode = useLineageStore(s => s.editMode);
-  const theme = useLineageStore(s => s.theme);
-  const searchQuery = useLineageStore(s => s.searchQuery);
-  const hideUnrelated = useLineageStore(s => s.hideUnrelated);
-  const progressiveEnabled = useLineageStore(s => s.progressiveEnabled);
-
   const loadPreset = useLineageStore(s => s.loadPreset);
-  const setEditorOpen = useLineageStore(s => s.setEditorOpen);
-  const setEditMode = useLineageStore(s => s.setEditMode);
-  const setTheme = useLineageStore(s => s.setTheme);
-  const setSearchQuery = useLineageStore(s => s.setSearchQuery);
-  const setHideUnrelated = useLineageStore(s => s.setHideUnrelated);
-  const clearSelection = useLineageStore(s => s.clearSelection);
-  const requestFitView = useLineageStore(s => s.requestFitView);
-  const setCommandPaletteOpen = useLineageStore(s => s.setCommandPaletteOpen);
-  const setProgressiveMode = useLineageStore(s => s.setProgressiveMode);
-
   const [presetMenuOpen, setPresetMenuOpen] = useState(false);
-  const [exportMenuOpen, setExportMenuOpen] = useState(false);
   const presetRef = useRef<HTMLDivElement | null>(null);
-  const exportRef = useRef<HTMLDivElement | null>(null);
-
-  const pastLen = useLineageStore.temporal.getState().pastStates.length;
-  const futureLen = useLineageStore.temporal.getState().futureStates.length;
 
   useEffect(() => {
     const onDocClick = (ev: MouseEvent) => {
       if (presetRef.current && !presetRef.current.contains(ev.target as Node)) {
         setPresetMenuOpen(false);
-      }
-      if (exportRef.current && !exportRef.current.contains(ev.target as Node)) {
-        setExportMenuOpen(false);
       }
     };
     document.addEventListener('click', onDocClick);
@@ -88,15 +61,110 @@ export function Topbar({ onOpenImport, onOpenConnect, onOpenMermaid }: TopbarPro
         : 'Custom Diagram';
 
   return (
-    <header className="flex h-12 shrink-0 items-center justify-between gap-2 border-b border-[var(--border-hairline)] bg-[var(--bg-surface)] px-3.5 z-30">
-      {/* Left: Brand, Code toggle, Presets */}
-      <div className="flex min-w-0 items-center gap-2">
-        <div className="flex items-center gap-2">
+    <div className="z-20 flex h-10 shrink-0 items-center border-b border-[var(--border-hairline)] bg-[var(--bg-surface)] px-3.5">
+      <div ref={presetRef} className="relative">
+        <button
+          type="button"
+          id="btn-preset-dd"
+          onClick={() => setPresetMenuOpen(v => !v)}
+          className="inline-flex h-8 items-center gap-1.5 rounded-lg border border-[var(--border-hairline)] bg-[var(--bg-elevated)] px-2.5 text-xs font-medium text-[var(--text-primary)] hover:border-[var(--border-strong)]"
+        >
+          <span className="h-2 w-2 rounded-full bg-[var(--accent)]" />
+          <span className="max-w-[180px] truncate">{presetLabel}</span>
+          <ChevronDown className="h-3 w-3 text-[var(--text-muted)]" />
+        </button>
+        {presetMenuOpen && (
+          <div className="absolute left-0 top-[calc(100%+6px)] z-50 w-64 rounded-xl border border-[var(--border-strong)] bg-[var(--bg-elevated)] p-1.5 shadow-2xl">
+            <button
+              type="button"
+              onClick={() => {
+                loadPreset('ecommerce');
+                setPresetMenuOpen(false);
+              }}
+              className={`flex w-full items-center justify-between rounded-lg px-2.5 py-2 text-left text-xs transition ${
+                activePreset === 'ecommerce'
+                  ? 'bg-[var(--accent-soft)] text-[var(--accent-text)]'
+                  : 'hover:bg-[var(--bg-surface)]'
+              }`}
+            >
+              <div>
+                <div className="font-semibold">E-Commerce Pipeline</div>
+                <div className="text-[10.5px] text-[var(--text-muted)]">Orders & FX to Revenue Mart</div>
+              </div>
+              <span className="rounded border border-[var(--border-hairline)] px-1.5 py-0.5 font-[var(--font-mono)] text-[10px]">
+                8t · 27e
+              </span>
+            </button>
+            <button
+              type="button"
+              onClick={() => {
+                loadPreset('saas');
+                setPresetMenuOpen(false);
+              }}
+              className={`mt-0.5 flex w-full items-center justify-between rounded-lg px-2.5 py-2 text-left text-xs transition ${
+                activePreset === 'saas'
+                  ? 'bg-[var(--accent-soft)] text-[var(--accent-text)]'
+                  : 'hover:bg-[var(--bg-surface)]'
+              }`}
+            >
+              <div>
+                <div className="font-semibold">SaaS Customer 360</div>
+                <div className="text-[10.5px] text-[var(--text-muted)]">CRM + Billing + Product Telemetry</div>
+              </div>
+              <span className="rounded border border-[var(--border-hairline)] px-1.5 py-0.5 font-[var(--font-mono)] text-[10px]">
+                8t · 24e
+              </span>
+            </button>
+          </div>
+        )}
+      </div>
+    </div>
+  );
+}
+
+export function Topbar({ onOpenImport, onOpenConnect, onOpenMermaid }: TopbarProps) {
+  const tableCount = useLineageStore(s => s.model.tables.length);
+  const edgeCount = useLineageStore(s => s.model.edges.length);
+  const editorOpen = useLineageStore(s => s.editorOpen);
+  const editMode = useLineageStore(s => s.editMode);
+  const theme = useLineageStore(s => s.theme);
+  const searchQuery = useLineageStore(s => s.searchQuery);
+  const hideUnrelated = useLineageStore(s => s.hideUnrelated);
+  const progressiveEnabled = useLineageStore(s => s.progressiveEnabled);
+
+  const setEditorOpen = useLineageStore(s => s.setEditorOpen);
+  const setEditMode = useLineageStore(s => s.setEditMode);
+  const setTheme = useLineageStore(s => s.setTheme);
+  const setSearchQuery = useLineageStore(s => s.setSearchQuery);
+  const setHideUnrelated = useLineageStore(s => s.setHideUnrelated);
+  const clearSelection = useLineageStore(s => s.clearSelection);
+  const requestFitView = useLineageStore(s => s.requestFitView);
+  const setCommandPaletteOpen = useLineageStore(s => s.setCommandPaletteOpen);
+  const setProgressiveMode = useLineageStore(s => s.setProgressiveMode);
+
+  const [exportMenuOpen, setExportMenuOpen] = useState(false);
+  const exportRef = useRef<HTMLDivElement | null>(null);
+
+  const pastLen = useStore(useLineageStore.temporal, s => s.pastStates.length);
+  const futureLen = useStore(useLineageStore.temporal, s => s.futureStates.length);
+
+  useEffect(() => {
+    const onDocClick = (ev: MouseEvent) => {
+      if (exportRef.current && !exportRef.current.contains(ev.target as Node)) {
+        setExportMenuOpen(false);
+      }
+    };
+    document.addEventListener('click', onDocClick);
+    return () => document.removeEventListener('click', onDocClick);
+  }, []);
+
+  return (
+    <header className="z-30 flex shrink-0 flex-wrap items-center justify-between gap-2 border-b border-[var(--border-hairline)] bg-[var(--bg-surface)] px-2 py-2 sm:h-12 sm:flex-nowrap sm:px-3.5 sm:py-0">
+      {/* Left: Brand, Code toggle */}
+      <div className="flex shrink-0 items-center gap-2">
+        <div className="hidden items-center gap-2 min-[370px]:flex">
           <span className="grid h-7 w-7 shrink-0 place-items-center rounded-lg bg-[var(--accent-soft)] text-[var(--accent-text)] ring-1 ring-[var(--accent)]/30">
             <GitBranch className="h-4 w-4" strokeWidth={1.75} />
-          </span>
-          <span className="max-w-[185px] truncate text-sm font-semibold tracking-tight">
-            {title}
           </span>
           <span className="hidden rounded-full border border-[var(--border-hairline)] bg-[var(--bg-elevated)] px-2 py-0.5 font-[var(--font-mono)] text-[10.5px] text-[var(--text-secondary)] xl:inline-block">
             {tableCount}t · {edgeCount}e
@@ -108,6 +176,7 @@ export function Topbar({ onOpenImport, onOpenConnect, onOpenMermaid }: TopbarPro
         <button
           type="button"
           id="btn-editor-toggle"
+          aria-label="Toggle source code workbench"
           onClick={() => setEditorOpen(!editorOpen)}
           className={`inline-flex h-8 items-center gap-1.5 rounded-lg border px-2.5 text-xs font-medium transition ${
             editorOpen
@@ -119,71 +188,15 @@ export function Topbar({ onOpenImport, onOpenConnect, onOpenMermaid }: TopbarPro
           <Code2 className="h-3.5 w-3.5" />
           <span className="hidden md:inline">Code</span>
         </button>
-
-        <div ref={presetRef} className="relative">
-          <button
-            type="button"
-            id="btn-preset-dd"
-            onClick={() => setPresetMenuOpen(v => !v)}
-            className="inline-flex h-8 items-center gap-1.5 rounded-lg border border-[var(--border-hairline)] bg-[var(--bg-elevated)] px-2.5 text-xs font-medium text-[var(--text-primary)] hover:border-[var(--border-strong)]"
-          >
-            <span className="h-2 w-2 rounded-full bg-[var(--accent)]" />
-            <span className="hidden max-w-[140px] truncate lg:inline">{presetLabel}</span>
-            <ChevronDown className="h-3 w-3 text-[var(--text-muted)]" />
-          </button>
-          {presetMenuOpen && (
-            <div className="absolute left-0 top-[calc(100%+6px)] z-50 w-64 rounded-xl border border-[var(--border-strong)] bg-[var(--bg-elevated)] p-1.5 shadow-2xl">
-              <button
-                type="button"
-                onClick={() => {
-                  loadPreset('ecommerce');
-                  setPresetMenuOpen(false);
-                }}
-                className={`flex w-full items-center justify-between rounded-lg px-2.5 py-2 text-left text-xs transition ${
-                  activePreset === 'ecommerce'
-                    ? 'bg-[var(--accent-soft)] text-[var(--accent-text)]'
-                    : 'hover:bg-[var(--bg-surface)]'
-                }`}
-              >
-                <div>
-                  <div className="font-semibold">E-Commerce Pipeline</div>
-                  <div className="text-[10.5px] text-[var(--text-muted)]">Orders & FX to Revenue Mart</div>
-                </div>
-                <span className="rounded border border-[var(--border-hairline)] px-1.5 py-0.5 font-[var(--font-mono)] text-[10px]">
-                  8t · 27e
-                </span>
-              </button>
-              <button
-                type="button"
-                onClick={() => {
-                  loadPreset('saas');
-                  setPresetMenuOpen(false);
-                }}
-                className={`mt-0.5 flex w-full items-center justify-between rounded-lg px-2.5 py-2 text-left text-xs transition ${
-                  activePreset === 'saas'
-                    ? 'bg-[var(--accent-soft)] text-[var(--accent-text)]'
-                    : 'hover:bg-[var(--bg-surface)]'
-                }`}
-              >
-                <div>
-                  <div className="font-semibold">SaaS Customer 360</div>
-                  <div className="text-[10.5px] text-[var(--text-muted)]">CRM + Billing + Product Telemetry</div>
-                </div>
-                <span className="rounded border border-[var(--border-hairline)] px-1.5 py-0.5 font-[var(--font-mono)] text-[10px]">
-                  8t · 24e
-                </span>
-              </button>
-            </div>
-          )}
-        </div>
       </div>
 
       {/* Center: Search + Command Palette */}
-      <div className="flex max-w-sm flex-1 items-center gap-1.5">
-        <div className="relative flex-1">
+      <div className="order-last flex min-w-0 basis-full items-center gap-1.5 sm:order-none sm:max-w-sm sm:flex-1">
+        <div className="relative min-w-0 flex-1">
           <Search className="pointer-events-none absolute left-2.5 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-[var(--text-muted)]" />
           <input
             id="search-input"
+            aria-label="Search tables or columns"
             type="text"
             value={searchQuery}
             onChange={e => setSearchQuery(e.target.value)}

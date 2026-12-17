@@ -12,6 +12,7 @@ export interface LineageEdgeData extends Record<string, unknown> {
   note: string;
   traceState: 'muted' | 'up' | 'down' | 'unrelated';
   diffStatus?: 'added' | 'removed' | null;
+  bundleCount?: number;
 }
 
 export type LineageFlowEdge = Edge<LineageEdgeData, 'lineageEdge'>;
@@ -20,12 +21,12 @@ export const LineageEdgePath = memo(function LineageEdgePath(props: EdgeProps<Li
   const { id, sourceX, sourceY, targetX, targetY, sourcePosition, targetPosition, data, selected } = props;
   const setHoveredEdge = useLineageStore(s => s.setHoveredEdge);
   const selectEdge = useLineageStore(s => s.selectEdge);
-  const selectedEdgeIdx = useLineageStore(s => s.selectedEdgeIdx);
-  const hoveredEdge = useLineageStore(s => s.hoveredEdge);
 
   const edgeIdx = data?.edgeIdx ?? -1;
-  const isHovered = hoveredEdge?.idx === edgeIdx;
-  const isSelected = selected || selectedEdgeIdx === edgeIdx;
+  const isSelected = useLineageStore(
+    s => Boolean(selected) || (edgeIdx >= 0 && s.selectedEdgeIdx === edgeIdx)
+  );
+  const isHovered = useLineageStore(s => edgeIdx >= 0 && s.hoveredEdge?.idx === edgeIdx);
 
   let path: string;
   if (targetX < sourceX - 24) {
@@ -98,10 +99,17 @@ export const LineageEdgePath = memo(function LineageEdgePath(props: EdgeProps<Li
   return (
     <g
       onMouseMove={ev => {
-        if (edgeIdx >= 0) setHoveredEdge({ idx: edgeIdx, x: ev.clientX, y: ev.clientY });
+        if (edgeIdx >= 0) {
+          setHoveredEdge({
+            idx: edgeIdx,
+            x: ev.clientX,
+            y: ev.clientY,
+            bundleCount: data?.bundleCount
+          });
+        }
       }}
       onMouseLeave={() => {
-        if (hoveredEdge?.idx === edgeIdx) setHoveredEdge(null);
+        if (isHovered) setHoveredEdge(null);
       }}
       onClick={ev => {
         ev.stopPropagation();

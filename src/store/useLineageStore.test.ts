@@ -1,6 +1,83 @@
-import { beforeEach, describe, expect, it } from 'vitest';
-import { getPresetSource } from '../core';
-import { useLineageStore } from './useLineageStore';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { encodeSharePayload, getPresetSource, NODE_W } from '../core';
+import { DRAFT_KEY, useLineageStore } from './useLineageStore';
+
+describe('local draft recovery', () => {
+  const storage = new Map<string, string>();
+  const store = useLineageStore.getState;
+  const reload = async () => {
+    useLineageStore.setState(useLineageStore.getInitialState(), true);
+    await store().init();
+  };
+  beforeEach(async () => {
+    storage.clear();
+    vi.useFakeTimers();
+    vi.stubGlobal('localStorage', {
+      getItem: (key: string) => storage.get(key) ?? null,
+      setItem: (key: string, value: string) => storage.set(key, value)
+    });
+    await reload();
+    store().importReplace({ tables: [{ id: 'local' }] });
+  });
+  afterEach(() => {
+    vi.useRealTimers();
+    vi.unstubAllGlobals();
+    useLineageStore.setState(useLineageStore.getInitialState(), true);
+    useLineageStore.temporal.getState().clear();
+  });
+
+  it('persists the current history entry on both undo and redo', async () => {
+    store().deleteTable('local');
+    useLineageStore.temporal.getState().undo();
+    expect(JSON.parse(storage.get(DRAFT_KEY)!).source).toContain('"local"');
+    useLineageStore.temporal.getState().redo();
+    await reload();
+    expect(store().model.tables).toHaveLength(0);
+  });
+
+  it('recovers unfinished edits and the last valid model across repeated reloads', async () => {
+    store().setSourceDraft('{"tables": [');
+    expect(store().applySourceText()).toBe(false);
+    vi.advanceTimersByTime(450);
+    await reload();
+    await reload();
+    expect(store().editorOpen).toBe(true);
+    expect(store().sourceText).toBe('{"tables": [');
+    expect(store().model.byId.has('local')).toBe(true);
+    store().setSourceDraft('{"tables":[{"id":"fixed"}]}');
+    expect(store().applySourceText()).toBe(true);
+    vi.advanceTimersByTime(450);
+    await reload();
+    expect(store().model.byId.has('fixed')).toBe(true);
+    expect(JSON.parse(storage.get(DRAFT_KEY)!)).not.toHaveProperty('pending');
+  });
+
+  it('protects the local draft while inspecting and editing a shared link', async () => {
+    const payload = await encodeSharePayload('{"tables":[{"id":"remote"}]}');
+    const location = { hash: '#d=' + payload };
+    vi.stubGlobal('window', { location, history: { replaceState: () => { location.hash = ''; } } });
+    const previous = storage.get(DRAFT_KEY);
+    await reload();
+    expect(store().model.byId.has('remote')).toBe(true);
+    store().setEditorOpen(true);
+    store().addColumn('remote', 'amount');
+    vi.advanceTimersByTime(450);
+    expect(storage.get(DRAFT_KEY)).toBe(previous);
+    store().saveSharedDraft();
+    await reload();
+    expect(store().sharedPreview).toBe(false);
+    expect(store().model.byId.get('remote')?.cols[0].name).toBe('amount');
+  });
+
+  it('reports a failed write and preserves the existing saved draft', () => {
+    const previous = storage.get(DRAFT_KEY);
+    vi.stubGlobal('localStorage', { setItem: () => { throw new Error('quota exceeded'); } });
+    store().deleteTable('local');
+    expect(store().autosaveSaved).toBe(false);
+    expect(store().saveFailed).toBe(true);
+    expect(storage.get(DRAFT_KEY)).toBe(previous);
+  });
+});
 
 describe('useLineageStore & Zundo Undo/Redo', () => {
   beforeEach(() => {
@@ -25,6 +102,7 @@ describe('useLineageStore & Zundo Undo/Redo', () => {
 
   it('supports visual mutations (add/connect/delete) with full Undo/Redo history', () => {
     const store = useLineageStore.getState();
+    const rightEdge = Math.max(...store.model.tables.map(t => (t.x ?? 0) + NODE_W));
     const tid = store.addTable({
       name: 'fin_audit_log',
       schema: 'dw.finance',
@@ -33,6 +111,7 @@ describe('useLineageStore & Zundo Undo/Redo', () => {
       columns: ['audit_id', 'order_id']
     });
     expect(tid).toBe('fin_audit_log');
+    expect(useLineageStore.getState().model.byId.get(tid!)?.x).toBeGreaterThan(rightEdge);
     expect(useLineageStore.getState().model.tables).toHaveLength(9);
 
     const addedCol = useLineageStore.getState().addColumn('fin_audit_log', 'amount_usd');
@@ -90,6 +169,19 @@ describe('useLineageStore & Zundo Undo/Redo', () => {
     }
     useLineageStore.getState().exitDiffMode();
     expect(useLineageStore.getState().diffState).toBeNull();
+  });
+
+  it('clears inherited search, layer and branch filters on replacement', () => {
+    const store = useLineageStore.getState();
+    store.setSearchQuery('gross_amount');
+    store.toggleLayerHidden('final');
+    store.toggleBranchSide('src_orders', 'down');
+    store.setProgressiveMode(true);
+    store.importReplace({ tables: [{ id: 'replacement', layer: 'final' }] });
+    const next = useLineageStore.getState();
+    expect(next.searchQuery).toBe('');
+    expect(next.hiddenLayers.size + next.hiddenNodes.size).toBe(0);
+    expect(next.progressiveEnabled).toBe(false);
   });
 
   it('steps progressively through layer tiers and preserves platform/tags/dataTypes', () => {

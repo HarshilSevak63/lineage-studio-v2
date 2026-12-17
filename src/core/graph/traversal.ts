@@ -3,9 +3,47 @@ import type {
   HighlightState,
   ImpactSummary,
   ImpactTerminal,
+  LineageEdge,
   LineageModel,
   TableNode
 } from '../types';
+
+interface EdgeAdjacencyIndex {
+  outByNode: Map<string, number[]>;
+  inByNode: Map<string, number[]>;
+  outByCol: Map<string, number[]>;
+  inByCol: Map<string, number[]>;
+}
+
+const adjCache = new WeakMap<LineageEdge[], EdgeAdjacencyIndex>();
+
+function getAdjacencyIndex(edges: LineageEdge[]): EdgeAdjacencyIndex {
+  const cached = adjCache.get(edges);
+  if (cached) return cached;
+
+  const outByNode = new Map<string, number[]>();
+  const inByNode = new Map<string, number[]>();
+  const outByCol = new Map<string, number[]>();
+  const inByCol = new Map<string, number[]>();
+
+  const pushMap = (map: Map<string, number[]>, key: string, idx: number) => {
+    const arr = map.get(key);
+    if (arr) arr.push(idx);
+    else map.set(key, [idx]);
+  };
+
+  for (let idx = 0; idx < edges.length; idx++) {
+    const ed = edges[idx];
+    pushMap(outByNode, ed.fromNode, idx);
+    pushMap(inByNode, ed.toNode, idx);
+    pushMap(outByCol, `${ed.fromNode}::${ed.fromCol}`, idx);
+    pushMap(inByCol, `${ed.toNode}::${ed.toCol}`, idx);
+  }
+
+  const built = { outByNode, inByNode, outByCol, inByCol };
+  adjCache.set(edges, built);
+  return built;
+}
 
 export interface NodeGraphResult {
   nodes: Set<string>;
@@ -30,6 +68,7 @@ export function getNodeGraph(
   limit = Infinity,
   hiddenLayers: Set<string> = new Set()
 ): NodeGraphResult {
+  const { outByNode, inByNode } = getAdjacencyIndex(model.edges);
   const upNodes = new Set<string>();
   const downNodes = new Set<string>();
   const upEdges = new Set<number>();
@@ -38,44 +77,50 @@ export function getNodeGraph(
 
   const qUp: Array<{ id: string; depth: number }> = [{ id: focusId, depth: 0 }];
   const seenUp = new Set<string>([focusId]);
-  while (qUp.length) {
-    const { id: cur, depth } = qUp.shift()!;
+  let upHead = 0;
+  while (upHead < qUp.length) {
+    const { id: cur, depth } = qUp[upHead++];
     if (depth >= limit) continue;
-    model.edges.forEach((ed, idx) => {
-      if (ed.toNode === cur) {
-        const ft = model.byId.get(ed.fromNode);
-        if (!ft || hiddenLayers.has(ft.layer)) return;
-        upEdges.add(idx);
-        activeCols.add(`${ed.fromNode}::${ed.fromCol}`);
-        activeCols.add(`${ed.toNode}::${ed.toCol}`);
-        if (!seenUp.has(ed.fromNode)) {
-          seenUp.add(ed.fromNode);
-          upNodes.add(ed.fromNode);
-          qUp.push({ id: ed.fromNode, depth: depth + 1 });
-        }
+    const incoming = inByNode.get(cur);
+    if (!incoming) continue;
+    for (let i = 0; i < incoming.length; i++) {
+      const idx = incoming[i];
+      const ed = model.edges[idx];
+      const ft = model.byId.get(ed.fromNode);
+      if (!ft || hiddenLayers.has(ft.layer)) continue;
+      upEdges.add(idx);
+      activeCols.add(`${ed.fromNode}::${ed.fromCol}`);
+      activeCols.add(`${ed.toNode}::${ed.toCol}`);
+      if (!seenUp.has(ed.fromNode)) {
+        seenUp.add(ed.fromNode);
+        upNodes.add(ed.fromNode);
+        qUp.push({ id: ed.fromNode, depth: depth + 1 });
       }
-    });
+    }
   }
 
   const qDown: Array<{ id: string; depth: number }> = [{ id: focusId, depth: 0 }];
   const seenDown = new Set<string>([focusId]);
-  while (qDown.length) {
-    const { id: cur, depth } = qDown.shift()!;
+  let downHead = 0;
+  while (downHead < qDown.length) {
+    const { id: cur, depth } = qDown[downHead++];
     if (depth >= limit) continue;
-    model.edges.forEach((ed, idx) => {
-      if (ed.fromNode === cur) {
-        const tt = model.byId.get(ed.toNode);
-        if (!tt || hiddenLayers.has(tt.layer)) return;
-        downEdges.add(idx);
-        activeCols.add(`${ed.fromNode}::${ed.fromCol}`);
-        activeCols.add(`${ed.toNode}::${ed.toCol}`);
-        if (!seenDown.has(ed.toNode)) {
-          seenDown.add(ed.toNode);
-          downNodes.add(ed.toNode);
-          qDown.push({ id: ed.toNode, depth: depth + 1 });
-        }
+    const outgoing = outByNode.get(cur);
+    if (!outgoing) continue;
+    for (let i = 0; i < outgoing.length; i++) {
+      const idx = outgoing[i];
+      const ed = model.edges[idx];
+      const tt = model.byId.get(ed.toNode);
+      if (!tt || hiddenLayers.has(tt.layer)) continue;
+      downEdges.add(idx);
+      activeCols.add(`${ed.fromNode}::${ed.fromCol}`);
+      activeCols.add(`${ed.toNode}::${ed.toCol}`);
+      if (!seenDown.has(ed.toNode)) {
+        seenDown.add(ed.toNode);
+        downNodes.add(ed.toNode);
+        qDown.push({ id: ed.toNode, depth: depth + 1 });
       }
-    });
+    }
   }
 
   const nodes = new Set<string>([focusId, ...upNodes, ...downNodes]);
@@ -89,6 +134,7 @@ export function getColGraph(
   limit = Infinity,
   hiddenLayers: Set<string> = new Set()
 ): ColGraphResult {
+  const { outByCol, inByCol } = getAdjacencyIndex(model.edges);
   const startKey = `${nodeId}::${colName}`;
   const upKeys = new Set<string>();
   const downKeys = new Set<string>();
@@ -98,46 +144,52 @@ export function getColGraph(
 
   const qUp: Array<{ n: string; c: string; depth: number }> = [{ n: nodeId, c: colName, depth: 0 }];
   const seenUp = new Set<string>([startKey]);
-  while (qUp.length) {
-    const { n, c, depth } = qUp.shift()!;
+  let upHead = 0;
+  while (upHead < qUp.length) {
+    const { n, c, depth } = qUp[upHead++];
     if (depth >= limit) continue;
-    model.edges.forEach((ed, idx) => {
-      if (ed.toNode === n && ed.toCol === c) {
-        const ft = model.byId.get(ed.fromNode);
-        if (!ft || hiddenLayers.has(ft.layer)) return;
-        upEdges.add(idx);
-        const fk = `${ed.fromNode}::${ed.fromCol}`;
-        upKeys.add(fk);
-        nodes.add(ed.fromNode);
-        if (!seenUp.has(fk)) {
-          seenUp.add(fk);
-          qUp.push({ n: ed.fromNode, c: ed.fromCol, depth: depth + 1 });
-        }
+    const incoming = inByCol.get(`${n}::${c}`);
+    if (!incoming) continue;
+    for (let i = 0; i < incoming.length; i++) {
+      const idx = incoming[i];
+      const ed = model.edges[idx];
+      const ft = model.byId.get(ed.fromNode);
+      if (!ft || hiddenLayers.has(ft.layer)) continue;
+      upEdges.add(idx);
+      const fk = `${ed.fromNode}::${ed.fromCol}`;
+      upKeys.add(fk);
+      nodes.add(ed.fromNode);
+      if (!seenUp.has(fk)) {
+        seenUp.add(fk);
+        qUp.push({ n: ed.fromNode, c: ed.fromCol, depth: depth + 1 });
       }
-    });
+    }
   }
 
   const qDown: Array<{ n: string; c: string; depth: number }> = [
     { n: nodeId, c: colName, depth: 0 }
   ];
   const seenDown = new Set<string>([startKey]);
-  while (qDown.length) {
-    const { n, c, depth } = qDown.shift()!;
+  let downHead = 0;
+  while (downHead < qDown.length) {
+    const { n, c, depth } = qDown[downHead++];
     if (depth >= limit) continue;
-    model.edges.forEach((ed, idx) => {
-      if (ed.fromNode === n && ed.fromCol === c) {
-        const tt = model.byId.get(ed.toNode);
-        if (!tt || hiddenLayers.has(tt.layer)) return;
-        downEdges.add(idx);
-        const tk = `${ed.toNode}::${ed.toCol}`;
-        downKeys.add(tk);
-        nodes.add(ed.toNode);
-        if (!seenDown.has(tk)) {
-          seenDown.add(tk);
-          qDown.push({ n: ed.toNode, c: ed.toCol, depth: depth + 1 });
-        }
+    const outgoing = outByCol.get(`${n}::${c}`);
+    if (!outgoing) continue;
+    for (let i = 0; i < outgoing.length; i++) {
+      const idx = outgoing[i];
+      const ed = model.edges[idx];
+      const tt = model.byId.get(ed.toNode);
+      if (!tt || hiddenLayers.has(tt.layer)) continue;
+      downEdges.add(idx);
+      const tk = `${ed.toNode}::${ed.toCol}`;
+      downKeys.add(tk);
+      nodes.add(ed.toNode);
+      if (!seenDown.has(tk)) {
+        seenDown.add(tk);
+        qDown.push({ n: ed.toNode, c: ed.toCol, depth: depth + 1 });
       }
-    });
+    }
   }
 
   return { nodes, upKeys, downKeys, upEdges, downEdges };
@@ -189,7 +241,8 @@ export function computeHighlightState(
     };
   }
 
-  const focusNode = selectedNodeId || hoveredNodeId;
+  const q = searchQuery.trim().toLowerCase();
+  const focusNode = selectedNodeId || (q ? null : hoveredNodeId);
   if (focusNode && model.byId.has(focusNode)) {
     const g = getNodeGraph(model, focusNode, maxHops, hiddenLayers);
     return {
@@ -206,7 +259,6 @@ export function computeHighlightState(
     };
   }
 
-  const q = searchQuery.trim().toLowerCase();
   if (q) {
     const matchedNodes = new Set<string>();
     const activeCols = new Set<string>();
@@ -308,11 +360,12 @@ export function getDownstreamImpact(
   nodeId: string,
   colName: string | null = null
 ): ImpactSummary {
+  const { outByNode, outByCol } = getAdjacencyIndex(model.edges);
   if (!colName) {
     const g = getNodeGraph(model, nodeId, Infinity);
     const terminals = Array.from(g.downNodes).filter(id => {
       const t = model.byId.get(id);
-      return t && (!model.edges.some(e => e.fromNode === id) || t.layer === 'final');
+      return t && (!outByNode.has(id) || t.layer === 'final');
     });
     return { tableCount: g.downNodes.size, colCount: g.activeCols.size, terminals };
   }
@@ -322,21 +375,23 @@ export function getDownstreamImpact(
   const seen = new Map<string, number>([[startKey, 0]]);
   const affectedTables = new Set<string>();
   let maxDepth = 0;
+  let head = 0;
 
-  while (q.length) {
-    const { n, c, depth } = q.shift()!;
-    model.edges.forEach(ed => {
-      if (ed.fromNode === n && ed.fromCol === c) {
-        const tk = `${ed.toNode}::${ed.toCol}`;
-        const nd = depth + 1;
-        maxDepth = Math.max(maxDepth, nd);
-        affectedTables.add(ed.toNode);
-        if (!seen.has(tk)) {
-          seen.set(tk, nd);
-          q.push({ n: ed.toNode, c: ed.toCol, depth: nd });
-        }
+  while (head < q.length) {
+    const { n, c, depth } = q[head++];
+    const outgoing = outByCol.get(`${n}::${c}`);
+    if (!outgoing) continue;
+    for (let i = 0; i < outgoing.length; i++) {
+      const ed = model.edges[outgoing[i]];
+      const tk = `${ed.toNode}::${ed.toCol}`;
+      const nd = depth + 1;
+      maxDepth = Math.max(maxDepth, nd);
+      affectedTables.add(ed.toNode);
+      if (!seen.has(tk)) {
+        seen.set(tk, nd);
+        q.push({ n: ed.toNode, c: ed.toCol, depth: nd });
       }
-    });
+    }
   }
 
   seen.delete(startKey);
@@ -345,7 +400,7 @@ export function getDownstreamImpact(
     const idx = key.indexOf('::');
     const n = key.slice(0, idx);
     const c = key.slice(idx + 2);
-    const hasOut = model.edges.some(e => e.fromNode === n && e.fromCol === c);
+    const hasOut = outByCol.has(key);
     const t = model.byId.get(n);
     if (!hasOut || t?.layer === 'final') {
       terminals.push({ nodeId: n, table: t ? t.name : n, col: c, depth });

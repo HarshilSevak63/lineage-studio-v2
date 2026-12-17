@@ -18,7 +18,12 @@ import {
   parseCsvToCatalogRows
 } from './platformExtractParser';
 import { parseSqlToLineage } from './sqlParser';
+import {
+  looksLikeSynapseInfoSchemaDump,
+  parseSynapseInfoSchemaDump
+} from './synapseDumpParser';
 import type {
+  ColumnDef,
   ColumnInput,
   LayerSpec,
   LineageEdge,
@@ -237,6 +242,8 @@ export function parseSource(text: string): LineageModel {
   let fmt: 'JSON' | 'YAML' = 'JSON';
   if (trimmed.startsWith('{') || trimmed.startsWith('[')) {
     raw = JSON.parse(trimmed);
+  } else if (looksLikeSynapseInfoSchemaDump(trimmed)) {
+    raw = parseSynapseInfoSchemaDump(trimmed);
   } else if (looksLikeCatalogCsv(trimmed)) {
     raw = parseCsvToCatalogRows(trimmed);
   } else {
@@ -310,6 +317,9 @@ export function parseImportTextToRaw(
       `Input looks like a truncated JSON fragment (starts with "${preview}..." instead of "{"). Use "Load File(s)" or drag & drop manifest.json instead of copy-pasting.`
     );
   }
+  if (looksLikeSynapseInfoSchemaDump(trimmed)) {
+    return parseSynapseInfoSchemaDump(trimmed);
+  }
   if (looksLikeCatalogCsv(trimmed)) {
     return parseCatalogRowsToLineage(parseCsvToCatalogRows(trimmed), existingTables);
   }
@@ -322,6 +332,12 @@ export function parseImportTextToRaw(
     }
   }
   return parseSqlToLineage(trimmed, existingTables, defaultTargetName);
+}
+
+function serializeColumn(c: ColumnDef): ColumnInput {
+  const { name, note, ...metadata } = c;
+  if (!note && Object.keys(metadata).length === 0) return name;
+  return { name, ...(note ? { note } : {}), ...metadata };
 }
 
 export function serializeModelToRaw(model: LineageModel): RawLineageData {
@@ -341,19 +357,7 @@ export function serializeModelToRaw(model: LineageModel): RawLineageData {
         ...(t.materialization ? { materialization: t.materialization } : {}),
         ...(t.meta ? { meta: t.meta } : {}),
         meaning: t.meaning || '',
-        columns: t.cols.map(c =>
-          c.note || c.dataType || c.isPk || c.isFk || c.tags?.length
-            ? {
-                name: c.name,
-                ...(c.note ? { note: c.note } : {}),
-                ...(c.dataType ? { dataType: c.dataType } : {}),
-                ...(typeof c.nullable === 'boolean' ? { nullable: c.nullable } : {}),
-                ...(c.isPk ? { isPk: true } : {}),
-                ...(c.isFk ? { isFk: true } : {}),
-                ...(c.tags?.length ? { tags: c.tags } : {})
-              }
-            : c.name
-        )
+        columns: t.cols.map(serializeColumn)
       };
       if (t.notes) out.notes = t.notes;
       if (t._manual && typeof t.x === 'number' && typeof t.y === 'number') {
@@ -404,43 +408,33 @@ export function mergeParsedIntoExisting(
 
   const tblMap = new Map<string, RawTableInput>();
   const byLowerId = new Map<string, string>();
-  const byLowerName = new Map<string, string>();
-
-  const mergedTables: RawTableInput[] = currentModel.tables.map(t => {
-    const cleanTbl: RawTableInput = {
-      id: t.id,
-      name: t.name,
-      schema: t.schema || '',
-      layer: t.layer || 'core',
-      ...(t.platform ? { platform: t.platform } : {}),
-      ...(t.tags?.length ? { tags: [...t.tags] } : {}),
-      ...(t.owner ? { owner: t.owner } : {}),
-      ...(t.materialization ? { materialization: t.materialization } : {}),
-      meaning: t.meaning || '',
-      columns: t.cols.map(c =>
-        c.note || c.dataType || c.isPk || c.isFk || c.tags?.length
-          ? {
-              name: c.name,
-              ...(c.note ? { note: c.note } : {}),
-              ...(c.dataType ? { dataType: c.dataType } : {}),
-              ...(typeof c.nullable === 'boolean' ? { nullable: c.nullable } : {}),
-              ...(c.isPk ? { isPk: true } : {}),
-              ...(c.isFk ? { isFk: true } : {}),
-              ...(c.tags?.length ? { tags: c.tags } : {})
-            }
-          : c.name
-      )
-    };
-    if (t.notes) cleanTbl.notes = t.notes;
-    if (t._manual && typeof t.x === 'number' && typeof t.y === 'number') {
-      cleanTbl.x = Math.round(t.x);
-      cleanTbl.y = Math.round(t.y);
-    }
-    tblMap.set(String(cleanTbl.id), cleanTbl);
-    byLowerId.set(String(cleanTbl.id).toLowerCase(), String(cleanTbl.id));
-    byLowerName.set(String(cleanTbl.name).toLowerCase(), String(cleanTbl.id));
-    return cleanTbl;
-  });
+  const byLowerName = new Map<string, Set<string>>();
+  const indexTable = (table: RawTableInput) => {
+    const id = String(table.id);
+    const key = String(table.name).toLowerCase();
+    tblMap.set(id, table);
+    byLowerId.set(id.toLowerCase(), id);
+    const ids = byLowerName.get(key) ?? new Set<string>();
+    ids.add(id);
+    byLowerName.set(key, ids);
+  };
+  // A short name is a fallback for unqualified references, never an alias
+  // between two different schema-qualified objects.
+  const resolveId = (id: string, name = id, schema = '') => {
+    const exact = byLowerId.get(id.toLowerCase());
+    if (exact) return exact;
+    const candidates = byLowerName.get(name.toLowerCase());
+    if (!candidates) return undefined;
+    const matches = [...candidates].filter(candidate => {
+      if (id.includes('.') && candidate.includes('.')) return false;
+      const existingSchema = tblMap.get(candidate)?.schema;
+      return !schema || !existingSchema || schema.toLowerCase() === existingSchema.toLowerCase();
+    });
+    return matches.length === 1 ? matches[0] : undefined;
+  };
+  const serialized = serializeModelToRaw(currentModel);
+  const mergedTables = serialized.tables!;
+  mergedTables.forEach(indexTable);
 
   const idRemap = new Map<string, string>();
   let addedTables = 0;
@@ -452,10 +446,7 @@ export function mergeParsedIntoExisting(
     if (!nt || typeof nt !== 'object') return;
     const rawId = String(nt.id ?? nt.name ?? `imported_${idx}`);
     const rawName = String(nt.name ?? rawId);
-    const existingId =
-      (tblMap.has(rawId) ? rawId : null) ||
-      byLowerId.get(rawId.toLowerCase()) ||
-      byLowerName.get(rawName.toLowerCase());
+    const existingId = resolveId(rawId, rawName, nt.schema);
     const rawCols = Array.isArray(nt.columns) ? nt.columns : Array.isArray(nt.cols) ? nt.cols : [];
     const normCols = rawCols.map(normalizeColumn).filter(c => c.name);
 
@@ -496,30 +487,32 @@ export function mergeParsedIntoExisting(
         ex.layer = String(nt.layer);
         changed = true;
       }
-      const exCols: ColumnInput[] = Array.isArray(ex.columns) ? [...ex.columns] : [];
-      const colIdxByName = new Map<string, number>();
-      exCols.forEach((c, ci) => {
-        const cn = typeof c === 'string' ? c : String(c?.name || '');
-        if (cn) colIdxByName.set(cn, ci);
-      });
-      normCols.forEach(nc => {
-        if (!colIdxByName.has(nc.name)) {
-          exCols.push(nc.note ? { name: nc.name, note: nc.note } : nc.name);
-          colIdxByName.set(nc.name, exCols.length - 1);
+      const exCols = (ex.columns || []).map(normalizeColumn);
+      const colIdxByName = new Map(exCols.map((col, i) => [col.name, i]));
+      for (const incoming of normCols) {
+        const index = colIdxByName.get(incoming.name);
+        if (index === undefined) {
+          colIdxByName.set(incoming.name, exCols.length);
+          exCols.push(incoming);
           changed = true;
-        } else if (nc.note) {
-          const ci = colIdxByName.get(nc.name)!;
-          const cur = exCols[ci];
-          if (typeof cur === 'string') {
-            exCols[ci] = { name: cur, note: nc.note };
-            changed = true;
-          } else if (cur && !cur.note) {
-            cur.note = nc.note;
-            changed = true;
-          }
+          continue;
         }
-      });
-      ex.columns = exCols;
+        const current = exCols[index];
+        const tags = new Set([...(current.tags || []), ...(incoming.tags || [])]);
+        const enriched = {
+          ...incoming,
+          ...current,
+          note: current.note || incoming.note,
+          ...(tags.size ? { tags: [...tags] } : {})
+        };
+        if (current.note !== enriched.note || current.dataType !== enriched.dataType ||
+            current.nullable !== enriched.nullable || current.isPk !== enriched.isPk ||
+            current.isFk !== enriched.isFk || tags.size !== (current.tags?.length ?? 0)) {
+          exCols[index] = enriched;
+          changed = true;
+        }
+      }
+      ex.columns = exCols.map(serializeColumn);
       if (changed) updatedTables++;
     } else {
       const newTbl: RawTableInput = {
@@ -533,44 +526,22 @@ export function mergeParsedIntoExisting(
         ...(nt.materialization ? { materialization: String(nt.materialization) } : {}),
         ...(nt.meta ? { meta: nt.meta } : {}),
         meaning: String(nt.meaning || ''),
-        columns: normCols.map(c =>
-          c.note || c.dataType || c.isPk || c.isFk || c.tags?.length
-            ? {
-                name: c.name,
-                ...(c.note ? { note: c.note } : {}),
-                ...(c.dataType ? { dataType: c.dataType } : {}),
-                ...(typeof c.nullable === 'boolean' ? { nullable: c.nullable } : {}),
-                ...(c.isPk ? { isPk: true } : {}),
-                ...(c.isFk ? { isFk: true } : {}),
-                ...(c.tags?.length ? { tags: c.tags } : {})
-              }
-            : c.name
-        )
+        columns: normCols.map(serializeColumn)
       };
       if (nt.notes || nt.note || nt.usage) {
         newTbl.notes = String(nt.notes ?? nt.note ?? nt.usage);
       }
-      tblMap.set(rawId, newTbl);
-      byLowerId.set(rawId.toLowerCase(), rawId);
-      byLowerName.set(rawName.toLowerCase(), rawId);
+      indexTable(newTbl);
       idRemap.set(rawId, rawId);
       mergedTables.push(newTbl);
       addedTables++;
     }
   });
 
-  const edgeSet = new Set<string>();
-  const mergedEdges = currentModel.edges.map(ed => {
-    const key = `${ed.fromNode}.${ed.fromCol}->${ed.toNode}.${ed.toCol}`;
-    edgeSet.add(key);
-    const out: { from: string; to: string; dotted?: boolean; note?: string } = {
-      from: ed.fromCol ? `${ed.fromNode}.${ed.fromCol}` : ed.fromNode,
-      to: ed.toCol ? `${ed.toNode}.${ed.toCol}` : ed.toNode
-    };
-    if (ed.dotted) out.dotted = true;
-    if (ed.note) out.note = ed.note;
-    return out;
-  });
+  const edgeSet = new Set(currentModel.edges.map(
+    ed => `${ed.fromNode}.${ed.fromCol}->${ed.toNode}.${ed.toCol}`
+  ));
+  const mergedEdges = serialized.edges!;
 
   const lookupIdSet = new Set([...tblMap.keys(), ...idRemap.keys()]);
   let addedEdges = 0;
@@ -593,16 +564,8 @@ export function mergeParsedIntoExisting(
       toNode = t.node;
       toCol = t.col;
     }
-    fromNode =
-      idRemap.get(fromNode) ||
-      byLowerId.get(fromNode.toLowerCase()) ||
-      byLowerName.get(fromNode.toLowerCase()) ||
-      fromNode;
-    toNode =
-      idRemap.get(toNode) ||
-      byLowerId.get(toNode.toLowerCase()) ||
-      byLowerName.get(toNode.toLowerCase()) ||
-      toNode;
+    fromNode = idRemap.get(fromNode) || resolveId(fromNode) || fromNode;
+    toNode = idRemap.get(toNode) || resolveId(toNode) || toNode;
     if (!tblMap.has(fromNode) || !tblMap.has(toNode)) return;
     const key = `${fromNode}.${fromCol}->${toNode}.${toCol}`;
     if (!edgeSet.has(key)) {

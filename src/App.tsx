@@ -4,11 +4,42 @@ import { LineageCanvas } from './components/canvas/LineageCanvas';
 import { DetailsDrawer } from './components/drawer/DetailsDrawer';
 import { SourceWorkbench } from './components/editor/SourceWorkbench';
 import { CommandPalette } from './components/layout/CommandPalette';
-import { Topbar } from './components/layout/Topbar';
+import { PresetSelectorBar, Topbar } from './components/layout/Topbar';
 import { AddTableModal, DiffModal, ImportModal, MermaidModal, ShareModal } from './components/modals/Modals';
 import { ConnectModal } from './components/modals/ConnectModal';
 import { parseImportTextToRaw } from './core';
+import { triggerDownload } from './core/export/browserExport';
 import { useLineageStore } from './store/useLineageStore';
+
+function DraftNotice() {
+  const shared = useLineageStore(s => s.sharedPreview);
+  const failed = useLineageStore(s => s.saveFailed);
+  const saveSharedDraft = useLineageStore(s => s.saveSharedDraft);
+  if (!shared && !failed) return null;
+
+  return (
+    <div role={failed ? 'alert' : 'status'} className="flex shrink-0 flex-wrap items-center justify-center gap-2 border-b border-amber-500/30 bg-amber-500/10 px-3 py-1.5 text-xs">
+      {shared ? (
+        <>
+          <span>Shared preview. Edits stay in this tab until you save.</span>
+          <button type="button" className="font-semibold underline" onClick={saveSharedDraft}>
+            Replace local draft
+          </button>
+        </>
+      ) : (
+        <>
+          <span>Local save failed. Download your work before leaving this page.</span>
+          <button type="button" className="font-semibold underline" onClick={() => {
+            const { sourceText, appliedSource } = useLineageStore.getState();
+            triggerDownload(new Blob([sourceText || appliedSource], { type: 'text/plain;charset=utf-8' }), 'lineage-draft.txt');
+          }}>
+            Download draft
+          </button>
+        </>
+      )}
+    </div>
+  );
+}
 
 export default function App() {
   const init = useLineageStore(s => s.init);
@@ -162,6 +193,9 @@ export default function App() {
         onOpenMermaid={() => setMermaidOpen(true)}
       />
 
+      <PresetSelectorBar />
+      <DraftNotice />
+
       <div className="relative flex min-h-0 flex-1 overflow-hidden">
         <SourceWorkbench
           onOpenImport={() => setImportModal({ open: true, text: '', status: '', fileName: null })}
@@ -171,6 +205,17 @@ export default function App() {
           <LineageCanvas onOpenAddTable={() => setAddTableOpen(true)} />
         </main>
         <DetailsDrawer />
+        {toast && (
+          <div
+            className={`pointer-events-none absolute left-1/2 top-2 z-50 -translate-x-1/2 rounded-full border px-3.5 py-1 text-xs font-semibold shadow-xl backdrop-blur-md ${
+              toast.kind === 'err'
+                ? 'border-rose-500/40 bg-rose-950/90 text-rose-200'
+                : 'border-[var(--accent)]/40 bg-[var(--bg-hud)] text-[var(--accent-text)]'
+            }`}
+          >
+            {toast.message}
+          </div>
+        )}
       </div>
 
       <CommandPalette
@@ -197,18 +242,6 @@ export default function App() {
             <UploadCloud className="h-5 w-5 text-[var(--accent-text)]" />
             <span>Drop .yml, .json, or .sql file(s) to import or merge</span>
           </div>
-        </div>
-      )}
-
-      {toast && (
-        <div
-          className={`pointer-events-none fixed left-1/2 top-14 z-50 -translate-x-1/2 rounded-full border px-3.5 py-1 text-xs font-semibold shadow-xl backdrop-blur-md ${
-            toast.kind === 'err'
-              ? 'border-rose-500/40 bg-rose-950/90 text-rose-200'
-              : 'border-[var(--accent)]/40 bg-[var(--bg-hud)] text-[var(--accent-text)]'
-          }`}
-        >
-          {toast.message}
         </div>
       )}
     </div>
