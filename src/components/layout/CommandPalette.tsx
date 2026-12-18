@@ -53,6 +53,7 @@ export function CommandPalette({ onOpenImport, onOpenMermaid }: CommandPalettePr
   }, [open, scope]);
 
   const items: PaletteItem[] = useMemo(() => {
+    if (!open) return [];
     const actions: PaletteItem[] = [
       {
         id: 'act_import',
@@ -147,6 +148,7 @@ export function CommandPalette({ onOpenImport, onOpenMermaid }: CommandPalettePr
       .filter(it => it.label.toLowerCase().includes(q) || it.sub.toLowerCase().includes(q))
       .slice(0, scope === 'all' ? 14 : 100);
   }, [
+    open,
     scope,
     query,
     model,

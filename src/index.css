@@ -257,6 +257,13 @@ html, body, #root {
   border-radius: 19px;
   box-shadow: var(--shadow);
 }
+.overview-card { box-shadow: none; }
+.overview-rows {
+  margin: 0 14px;
+  height: calc(100% - 100px);
+  background: repeating-linear-gradient(transparent 0 12px, currentColor 12px 17px, transparent 17px 30px);
+  opacity: .55;
+}
 .lineage-card.is-focused {
   border-color: var(--accent-text);
   box-shadow:

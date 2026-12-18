@@ -114,6 +114,17 @@ export function getNodeGraph(
   limit = Infinity,
   hiddenLayers: Set<string> = new Set()
 ): NodeGraphResult {
+  return traceTables(model, [focusId], limit, hiddenLayers);
+}
+
+// With multiple search matches, visit each adjacency list once per direction.
+// Starting all matches at depth zero preserves the closest match's hop limit.
+function traceTables(
+  model: LineageModel,
+  ids: string[],
+  limit: number,
+  hiddenLayers: Set<string>
+): NodeGraphResult {
   const { outByNode, inByNode } = getAdjacencyIndex(model.edges);
   const upNodes = new Set<string>();
   const downNodes = new Set<string>();
@@ -121,8 +132,8 @@ export function getNodeGraph(
   const downEdges = new Set<number>();
   const activeCols = new Set<string>();
 
-  const qUp: Array<{ id: string; depth: number }> = [{ id: focusId, depth: 0 }];
-  const seenUp = new Set<string>([focusId]);
+  const qUp: Array<{ id: string; depth: number }> = ids.map(id => ({ id, depth: 0 }));
+  const seenUp = new Set(ids);
   let upHead = 0;
   while (upHead < qUp.length) {
     const { id: cur, depth } = qUp[upHead++];
@@ -145,8 +156,8 @@ export function getNodeGraph(
     }
   }
 
-  const qDown: Array<{ id: string; depth: number }> = [{ id: focusId, depth: 0 }];
-  const seenDown = new Set<string>([focusId]);
+  const qDown: Array<{ id: string; depth: number }> = ids.map(id => ({ id, depth: 0 }));
+  const seenDown = new Set(ids);
   let downHead = 0;
   while (downHead < qDown.length) {
     const { id: cur, depth } = qDown[downHead++];
@@ -169,7 +180,7 @@ export function getNodeGraph(
     }
   }
 
-  const nodes = new Set<string>([focusId, ...upNodes, ...downNodes]);
+  const nodes = new Set<string>([...ids, ...upNodes, ...downNodes]);
   return { nodes, upNodes, downNodes, upEdges, downEdges, activeCols };
 }
 
@@ -180,16 +191,26 @@ export function getColGraph(
   limit = Infinity,
   hiddenLayers: Set<string> = new Set()
 ): ColGraphResult {
+  return traceColumns(model, [{ nodeId, colName }], limit, hiddenLayers);
+}
+
+function traceColumns(
+  model: LineageModel,
+  matches: Array<{ nodeId: string; colName: string }>,
+  limit: number,
+  hiddenLayers: Set<string>
+): ColGraphResult {
   const { outByCol, inByCol } = getAdjacencyIndex(model.edges);
-  const startKey = `${nodeId}::${colName}`;
+  const startKeys = matches.map(m => `${m.nodeId}::${m.colName}`);
+  const seeds = matches.map(m => ({ n: m.nodeId, c: m.colName, depth: 0 }));
   const upKeys = new Set<string>();
   const downKeys = new Set<string>();
   const upEdges = new Set<number>();
   const downEdges = new Set<number>();
-  const nodes = new Set<string>([nodeId]);
+  const nodes = new Set(matches.map(m => m.nodeId));
 
-  const qUp: Array<{ n: string; c: string; depth: number }> = [{ n: nodeId, c: colName, depth: 0 }];
-  const seenUp = new Set<string>([startKey]);
+  const qUp = seeds.slice();
+  const seenUp = new Set(startKeys);
   let upHead = 0;
   while (upHead < qUp.length) {
     const { n, c, depth } = qUp[upHead++];
@@ -212,10 +233,8 @@ export function getColGraph(
     }
   }
 
-  const qDown: Array<{ n: string; c: string; depth: number }> = [
-    { n: nodeId, c: colName, depth: 0 }
-  ];
-  const seenDown = new Set<string>([startKey]);
+  const qDown = seeds.slice();
+  const seenDown = new Set(startKeys);
   let downHead = 0;
   while (downHead < qDown.length) {
     const { n, c, depth } = qDown[downHead++];
@@ -334,8 +353,8 @@ export function computeHighlightState(
       });
     });
 
-    matchedColPairs.forEach(({ nodeId, colName }) => {
-      const g = getColGraph(model, nodeId, colName, maxHops, hiddenLayers);
+    if (matchedColPairs.length) {
+      const g = traceColumns(model, matchedColPairs, maxHops, hiddenLayers);
       g.nodes.forEach(id => matchedNodes.add(id));
       g.upKeys.forEach(k => {
         upKeys.add(k);
@@ -347,15 +366,15 @@ export function computeHighlightState(
       });
       g.upEdges.forEach(idx => upEdges.add(idx));
       g.downEdges.forEach(idx => downEdges.add(idx));
-    });
+    }
 
-    matchedTableIds.forEach(id => {
-      const g = getNodeGraph(model, id, maxHops, hiddenLayers);
+    if (matchedTableIds.length) {
+      const g = traceTables(model, matchedTableIds, maxHops, hiddenLayers);
       g.nodes.forEach(nid => matchedNodes.add(nid));
       g.upEdges.forEach(idx => upEdges.add(idx));
       g.downEdges.forEach(idx => downEdges.add(idx));
       g.activeCols.forEach(k => activeCols.add(k));
-    });
+    }
 
     return {
       mode: 'search',

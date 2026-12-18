@@ -1,0 +1,27 @@
+name: Refresh Codex preview
+on:
+  push:
+    branches: [codex/graphite-ember]
+permissions: {}
+concurrency:
+  group: codex-preview-refresh
+  cancel-in-progress: false
+jobs:
+  refresh:
+    runs-on: ubuntu-latest
+    environment: codex-preview
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          repository: HarshilSevak63/lineage-studio-v2-preview
+          ref: main
+          ssh-key: ${{ secrets.CODEX_PREVIEW_KEY }}
+      - name: Request preview of the latest Codex push
+        run: |
+          printf '%s\n' "$GITHUB_SHA" > codex-revision.txt
+          git add -- codex-revision.txt
+          if git diff --cached --quiet; then exit 0; fi
+          git config user.name 'github-actions[bot]'
+          git config user.email '41898282+github-actions[bot]@users.noreply.github.com'
+          git commit -m "Refresh Codex preview for $GITHUB_SHA"
+          git push origin HEAD:main

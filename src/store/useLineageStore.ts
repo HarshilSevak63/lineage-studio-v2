@@ -562,10 +562,13 @@ export const useLineageStore = create<LineageStoreState>()(
 
         setLayerColor: (layerKey, rawColor) => {
           const hex6 = toHex6(rawColor);
-          const next = cloneModelForMutation(get().model);
-          const layer = next.layers[layerKey];
-          if (!layer) return;
-          layer.color = hex6;
+          const model = get().model;
+          const layer = model.layers[layerKey];
+          if (!layer || layer.color === hex6) return;
+          const next = {
+            ...model,
+            layers: { ...model.layers, [layerKey]: { ...layer, color: hex6 } }
+          };
           commitModelMutation(next, `Updated ${layer.label} color to ${hex6}`, null);
           get().showToast(`${layer.label} color updated`, 'ok');
         },

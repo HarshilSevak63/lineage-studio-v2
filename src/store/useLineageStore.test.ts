@@ -145,6 +145,23 @@ describe('useLineageStore & Zundo Undo/Redo', () => {
     expect(useLineageStore.getState().model.edges).toHaveLength(27);
   });
 
+  it('saves a layer color without rebuilding the graph or adding duplicate history', () => {
+    const before = useLineageStore.getState().model;
+    const { setLayerColor } = useLineageStore.getState();
+    setLayerColor('staging', '#ef1790');
+    const { model, sourceText } = useLineageStore.getState();
+    expect(model.tables).toBe(before.tables);
+    expect(model.edges).toBe(before.edges);
+    expect(model.layers.staging).not.toBe(before.layers.staging);
+    expect(JSON.parse(sourceText).layers.staging.color).toBe('#ef1790');
+    setLayerColor('staging', '#EF1790');
+    expect(useLineageStore.getState().model).toBe(model);
+    useLineageStore.temporal.getState().undo();
+    expect(useLineageStore.getState().model.layers.staging).toEqual(before.layers.staging);
+    useLineageStore.temporal.getState().redo();
+    expect(useLineageStore.getState().model.layers.staging.color).toBe('#ef1790');
+  });
+
   it('customizes layer color, toggles filters, and runs diff mode', () => {
     useLineageStore.getState().setLayerColor('staging', '#14b8a6');
     expect(useLineageStore.getState().model.layers.staging.color).toBe('#14b8a6');

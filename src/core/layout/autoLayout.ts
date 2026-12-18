@@ -326,7 +326,7 @@ export function computeFocusedFlowPositions(
         highlightState.upKeys.has(`${t.id}::${c.name}`) ||
         highlightState.downKeys.has(`${t.id}::${c.name}`)
     ).length;
-    return revealed > 0 ? base + revealed * 28 + 10 : base;
+    return revealed > 0 ? base + revealed * 30 + 12 : base;
   };
 
   const colHeights = new Map<number, number>();

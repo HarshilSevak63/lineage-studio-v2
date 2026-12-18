@@ -1,3 +1,4 @@
+import { ensureReadableColor, mixHex } from './layers';
 import type { ThemeMode } from './types';
 
 // Canvas and SVG exports cannot inherit CSS variables from the workspace.
@@ -15,6 +16,20 @@ export const diagramTheme = {
     up: '#34657B', upSoft: '#E7EFF3', down: '#555D71', downSoft: '#ECEEF2'
   }
 } as const;
+
+// Keep a layer recognizable at every zoom level, including in image exports.
+export function layerCardColors(theme: ThemeMode, color: string) {
+  const t = diagramTheme[theme];
+  const body = mixHex(color, t.panel, 13);
+  const header = mixHex(color, t.panel2, 24);
+  return {
+    body,
+    header,
+    border: mixHex(color, t.border, 68),
+    muted: ensureReadableColor(t.dim, header),
+    accent: ensureReadableColor(t.accentText, body)
+  };
+}
 
 export function workspaceColors(theme: ThemeMode) {
   const t = diagramTheme[theme];

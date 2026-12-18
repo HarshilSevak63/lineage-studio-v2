@@ -1,11 +1,10 @@
-import { diagramTheme } from '../../core/theme';
+import { diagramTheme, layerCardColors } from '../../core/theme';
 import { useEffect, useRef } from 'react';
 import { useOnViewportChange, useReactFlow } from '@xyflow/react';
 import { ChevronDown, ChevronUp } from 'lucide-react';
 import {
   estimateNodeHeight,
   getKeyColumns,
-  mixHex,
   NODE_W,
   type HighlightState,
   type TableNode
@@ -112,7 +111,7 @@ export function DetailedMinimap({ nodes, edges, highlightState, containerSize }:
     if (!ctx) return;
     ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
 
-    const { bg, panel, panel2, border, text: textCol, dim: mutedCol, accent, up: upCol, down: downCol } = diagramTheme[theme];
+    const { bg, border, text: textCol, dim: mutedCol, accent, up: upCol, down: downCol } = diagramTheme[theme];
 
     ctx.fillStyle = bg;
     ctx.fillRect(0, 0, cssW, cssH);
@@ -181,6 +180,8 @@ export function DetailedMinimap({ nodes, edges, highlightState, containerSize }:
     });
     ctx.restore();
 
+    const cardColors = new Map(Object.entries(model.layers).map(([key, layer]) => [key, layerCardColors(theme, layer.color)]));
+
     // Detailed miniature cards
     boxes.forEach(({ x, y, w, h, t }) => {
       const rx = x * scale + offX;
@@ -189,6 +190,7 @@ export function DetailedMinimap({ nodes, edges, highlightState, containerSize }:
       const rh = Math.max(6, h * scale);
       const layer = model.layers[t.layer] || { label: t.layer, color: '#71717a' };
       const lc = layer.color || '#71717a';
+      const card = cardColors.get(t.layer) ?? layerCardColors(theme, lc);
       const vis = highlightState.mode === 'all' || highlightState.nodes.has(t.id);
       const isFocus = highlightState.focusNode === t.id;
 
@@ -197,17 +199,17 @@ export function DetailedMinimap({ nodes, edges, highlightState, containerSize }:
       const rr = Math.min(4, rw * 0.14, rh * 0.2);
       ctx.beginPath();
       ctx.roundRect(rx, ry, rw, rh, rr);
-      ctx.fillStyle = panel;
+      ctx.fillStyle = card.body;
       ctx.fill();
       ctx.lineWidth = isFocus ? 1.5 : 0.85;
-      ctx.strokeStyle = isFocus ? accent : mixHex(lc, border, 28);
+      ctx.strokeStyle = isFocus ? accent : card.border;
       ctx.stroke();
 
       // Header band
       const hdrH = Math.min(rh * 0.36, Math.max(2.5, 42 * scale));
       ctx.beginPath();
       ctx.roundRect(rx, ry, rw, hdrH, [rr, rr, 0, 0]);
-      ctx.fillStyle = mixHex(lc, panel2, 8);
+      ctx.fillStyle = card.header;
       ctx.fill();
 
       ctx.fillStyle = lc;

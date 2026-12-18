@@ -3,6 +3,7 @@ import {
   applyNodeChanges,
   Background,
   BackgroundVariant,
+  Position,
   type Connection,
   type NodeChange,
   ReactFlow,
@@ -26,6 +27,8 @@ import {
 } from 'lucide-react';
 import {
   computeFocusedFlowPositions,
+  estimateNodeHeight,
+  NODE_W,
   computeHighlightState,
   getTableEffectiveTier,
   getVisibleColumnsForTable,
@@ -34,6 +37,8 @@ import {
   type LineageEdge
 } from '../../core';
 import { useLineageStore } from '../../store/useLineageStore';
+import { layerCardColors } from '../../core/theme';
+import { LayerColorPicker } from './LayerColorPicker';
 import { DetailedMinimap } from './DetailedMinimap';
 import { LineageEdgePath, type LineageFlowEdge } from './LineageEdge';
 import { TableNodeCard, type TableFlowNode } from './TableNode';
@@ -44,6 +49,26 @@ const edgeTypes = { lineageEdge: LineageEdgePath };
 function decodeHandleCol(handleId?: string | null): string {
   if (!handleId || handleId.startsWith('__')) return '';
   return handleId.startsWith('col:') ? handleId.slice(4) : handleId;
+}
+
+const LARGE_VIEW = 60;
+
+// React Flow always mounts unmeasured nodes, including off-screen cards.
+// Seed the bounds for a large view, then let ResizeObserver refine visible cards.
+function initialGeometry(height: number, columns: { name: string }[]) {
+  const handles: NonNullable<TableFlowNode['handles']> = [];
+  function pair(input: string, output: string, y: number) {
+    handles.push(
+      { type: 'target', position: Position.Left, id: input, x: 0, y },
+      { type: 'source', position: Position.Right, id: output, x: NODE_W, y }
+    );
+  }
+  pair('__table_in', '__table_out', height / 2);
+  columns.forEach((col, index) => {
+    const id = 'col:' + col.name;
+    pair(id, id, height - 30 - (columns.length - index - 0.5) * 30);
+  });
+  return { measured: { width: NODE_W, height }, handles };
 }
 
 interface LineageCanvasInnerProps {
@@ -60,7 +85,7 @@ function LineageCanvasInner({ onOpenAddTable }: LineageCanvasInnerProps) {
 
   const theme = useLineageStore(s => s.theme);
   const selectedNodeId = useLineageStore(s => s.selectedNodeId);
-  const hoveredNodeId = useLineageStore(s => (s.model.tables.length > 60 ? null : s.hoveredNodeId));
+  const hoveredNodeId = useLineageStore(s => (s.model.tables.length > LARGE_VIEW ? null : s.hoveredNodeId));
   const selectedCol = useLineageStore(s => s.selectedCol);
   const selectedEdgeIdx = useLineageStore(s => s.selectedEdgeIdx);
   const hiddenLayers = useLineageStore(s => s.hiddenLayers);
@@ -125,7 +150,7 @@ function LineageCanvasInner({ onOpenAddTable }: LineageCanvasInnerProps) {
   useEffect(() => {
     if (!model.tables.length || !flowWidth || !flowHeight) return;
     const raf = requestAnimationFrame(() => {
-      fitView({ padding: 0.14, duration: 220 });
+      fitView({ padding: 0.14, minZoom: 0.12, duration: 220 });
     });
     return () => cancelAnimationFrame(raf);
   }, [viewportFitNonce, progressiveEnabled, revealedMaxTier, focusFlowKey, model.tables.length,
@@ -184,6 +209,10 @@ function LineageCanvasInner({ onOpenAddTable }: LineageCanvasInnerProps) {
     return { up, down };
   }, [model.edges]);
 
+  const layerColors = useMemo(() => new Map(
+    Object.entries(model.layers).map(([id, layer]) => [id, layerCardColors(theme, layer.color)])
+  ), [model.layers, theme]);
+
   const computedNodes: TableFlowNode[] = useMemo(() => {
     const view = { hiddenNodes, hiddenLayers, progressiveEnabled, revealedMaxTier };
     const isNodeHiddenByView = (id: string) => {
@@ -197,6 +226,8 @@ function LineageCanvasInner({ onOpenAddTable }: LineageCanvasInnerProps) {
         !(hideUnrelated && isExplicitFocus && highlightState.mode !== 'all' && !highlightState.nodes.has(t.id))
     );
 
+    const large = visibleTables.length > LARGE_VIEW;
+    const compact = large && lowDetailZoom && !editMode && !diffState;
     const useLinearFocusLayout =
       hideUnrelated &&
       isExplicitFocus &&
@@ -204,7 +235,7 @@ function LineageCanvasInner({ onOpenAddTable }: LineageCanvasInnerProps) {
         highlightState.mode === 'node' ||
         highlightState.mode === 'search') &&
       visibleTables.length > 0 &&
-      visibleTables.length < model.tables.length;
+      (visibleTables.length < model.tables.length || (large && highlightState.mode === 'search'));
 
     const focusedPos = useLinearFocusLayout
       ? computeFocusedFlowPositions(visibleTables, model.edges, highlightState, nodeColModes)
@@ -248,10 +279,22 @@ function LineageCanvasInner({ onOpenAddTable }: LineageCanvasInnerProps) {
         const upIds = neighborsByNode.up.get(t.id) || [];
         const downIds = neighborsByNode.down.get(t.id) || [];
         const overridePos = focusedPos?.get(t.id);
+        const selectedColName = selectedCol?.nodeId === t.id ? selectedCol.colName : null;
+        const colMode = nodeColModes[t.id] || 'collapsed';
+        const columns = getVisibleColumnsForTable(t.cols, {
+          colMode, searchQuery, selectedColName,
+          upSet: upCols.length ? new Set(upCols) : undefined,
+          downSet: downCols.length ? new Set(downCols) : undefined,
+          addedColSet: addedCols.length ? new Set(addedCols) : undefined,
+          removedColSet: removedCols.length ? new Set(removedCols) : undefined
+        });
+        const rowCount = columns.visibleCols.length;
+        const height = estimateNodeHeight(t) + (rowCount ? rowCount * 30 + 12 : 0) + (editMode ? 34 : 0);
 
         return {
           id: t.id,
           type: 'tableNode',
+          ...(large ? initialGeometry(height, compact ? [] : columns.visibleCols) : {}),
           position: overridePos || { x: t.x ?? 40 + (i % 4) * 320, y: t.y ?? 40 },
           draggable: !lockedDrag,
           dragHandle: '.custom-drag-handle',
@@ -261,8 +304,11 @@ function LineageCanvasInner({ onOpenAddTable }: LineageCanvasInnerProps) {
             layerLabel: layer.label,
             layerColor: layer.color,
             focusState,
-            selectedColName:
-              selectedCol && selectedCol.nodeId === t.id ? selectedCol.colName : null,
+            card: layerColors.get(t.layer) ?? layerCardColors(theme, layer.color),
+            compactHeight: compact ? height : undefined,
+            colMode,
+            columns,
+            selectedColName,
             upCols,
             downCols,
             activeCols,
@@ -275,7 +321,7 @@ function LineageCanvasInner({ onOpenAddTable }: LineageCanvasInnerProps) {
             upCollapsed: upIds.some(isNodeHiddenByView),
             hasDown: downIds.length > 0,
             downCollapsed: downIds.some(isNodeHiddenByView),
-            hoverDisabled: visibleTables.length > 60
+            hoverDisabled: large
           }
         };
       });
@@ -294,7 +340,12 @@ function LineageCanvasInner({ onOpenAddTable }: LineageCanvasInnerProps) {
     nodeColModes,
     progressiveEnabled,
     revealedMaxTier,
-    neighborsByNode
+    neighborsByNode,
+    searchQuery,
+    editMode,
+    lowDetailZoom,
+    layerColors,
+    theme
   ]);
 
   const [rfNodes, setRfNodes] = useState<TableFlowNode[]>(computedNodes);
@@ -313,28 +364,18 @@ function LineageCanvasInner({ onOpenAddTable }: LineageCanvasInnerProps) {
     [commitNodePositions]
   );
 
-  const visibleNodeSet = useMemo(() => new Set(rfNodes.map(n => n.id)), [rfNodes]);
+  const visibleNodeSet = useMemo(() => new Set(computedNodes.map(n => n.id)), [computedNodes]);
 
   const visibleColSetsByNode = useMemo(() => {
     const map = new Map<string, Set<string>>();
-    computedNodes.forEach(n => {
-      const { table, selectedColName, upCols, downCols, addedCols, removedCols } = n.data;
-      const colMode = nodeColModes[table.id] || 'collapsed';
-      const { visibleCols } = getVisibleColumnsForTable(table.cols, {
-        colMode,
-        searchQuery,
-        selectedColName,
-        upSet: upCols.length ? new Set(upCols) : undefined,
-        downSet: downCols.length ? new Set(downCols) : undefined,
-        addedColSet: addedCols.length ? new Set(addedCols) : undefined,
-        removedColSet: removedCols.length ? new Set(removedCols) : undefined
-      });
-      if (visibleCols.length) {
-        map.set(table.id, new Set(visibleCols.map(c => c.name)));
+    for (const n of computedNodes) {
+      const { columns, compactHeight } = n.data;
+      if (!compactHeight && columns.visibleCols.length) {
+        map.set(n.id, new Set(columns.visibleCols.map(c => c.name)));
       }
-    });
+    }
     return map;
-  }, [computedNodes, nodeColModes, searchQuery]);
+  }, [computedNodes]);
 
   const rfEdges: LineageFlowEdge[] = useMemo(() => {
     const out: LineageFlowEdge[] = [];
@@ -487,7 +528,7 @@ function LineageCanvasInner({ onOpenAddTable }: LineageCanvasInnerProps) {
         onPaneClick={() => clearSelection()}
         onNodeDoubleClick={(_e, node) => selectNode(node.id)}
         colorMode={theme}
-        minZoom={0.12}
+        minZoom={model.tables.length > LARGE_VIEW ? 0.012 : 0.12}
         maxZoom={2.2}
         nodesConnectable={editMode}
         onlyRenderVisibleElements
@@ -673,7 +714,7 @@ function LineageCanvasInner({ onOpenAddTable }: LineageCanvasInnerProps) {
           {legendOpen && (
             <div className="absolute bottom-10 left-0 w-64 rounded-xl border border-[var(--border-hairline)] bg-[var(--bg-surface)]/95 p-3 text-xs shadow-2xl">
               <div className="mb-2 flex items-center justify-between">
-                <span className="font-semibold text-[var(--text-primary)]">Layers (click to filter)</span>
+                <span className="font-semibold text-[var(--text-primary)]">Layers</span>
                 {hiddenLayers.size > 0 && (
                   <button
                     type="button"
@@ -684,30 +725,32 @@ function LineageCanvasInner({ onOpenAddTable }: LineageCanvasInnerProps) {
                   </button>
                 )}
               </div>
-              <div className="flex flex-col gap-1">
+              <p className="mb-2 text-[11px] text-[var(--text-muted)]">Pick a color or click a name to filter.</p>
+              <div className="flex max-h-[40vh] flex-col gap-1 overflow-y-auto">
                 {Object.entries(model.layers).map(([k, L]) => {
                   const isOff = hiddenLayers.has(k);
                   const cnt = layerCounts.get(k) || 0;
                   return (
-                    <button
-                      key={k}
-                      type="button"
-                      onClick={() => toggleLayerHidden(k)}
-                      className={`flex w-full items-center justify-between rounded-lg border px-2 py-1 text-left transition ${
-                        isOff
-                          ? 'border-transparent opacity-45 line-through hover:bg-[var(--bg-surface)]'
-                          : 'border-transparent hover:border-[var(--border-hairline)] hover:bg-[var(--bg-surface)]'
-                      }`}
-                    >
-                      <span className="flex items-center gap-2 truncate">
-                        <span className="h-2.5 w-2.5 shrink-0 rounded-full" style={{ background: L.color }} />
-                        <span className="truncate font-medium">{L.label}</span>
-                      </span>
-                      <span className="flex items-center gap-1 font-[var(--font-mono)] text-[10.5px] text-[var(--text-muted)]">
-                        {isOff && <EyeOff className="h-3 w-3" />}
-                        {cnt}
-                      </span>
-                    </button>
+                    <div key={k} className="flex items-center gap-1 px-1">
+                      <LayerColorPicker layer={k} label={L.label} color={L.color} />
+                      <button
+                        type="button"
+                        onClick={() => toggleLayerHidden(k)}
+                        className={`flex min-w-0 flex-1 items-center justify-between rounded-lg border px-2 py-1 text-left transition ${
+                          isOff
+                            ? 'border-transparent opacity-45 line-through hover:bg-[var(--bg-surface)]'
+                            : 'border-transparent hover:border-[var(--border-hairline)] hover:bg-[var(--bg-surface)]'
+                        }`}
+                      >
+                        <span className="flex items-center gap-2 truncate">
+                          <span className="truncate font-medium">{L.label}</span>
+                        </span>
+                        <span className="flex items-center gap-1 font-[var(--font-mono)] text-[10.5px] text-[var(--text-muted)]">
+                          {isOff && <EyeOff className="h-3 w-3" />}
+                          {cnt}
+                        </span>
+                      </button>
+                    </div>
                   );
                 })}
               </div>

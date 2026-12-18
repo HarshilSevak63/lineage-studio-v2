@@ -1,4 +1,4 @@
-import { diagramTheme } from '../theme';
+import { diagramTheme, layerCardColors } from '../theme';
 import { DEFAULT_VISIBLE_COLS, mixHex, NODE_W, ROW_GAP } from '../layers';
 import type { HighlightState, LineageModel, TableNode, ThemeMode } from '../types';
 
@@ -168,10 +168,9 @@ export function buildExportSvg(
       const isVis = hs.mode === 'all' || hs.nodes.has(cd.t.id);
       const isFocus = hs.focusNode === cd.t.id;
       const op = !isVis ? 0.18 : 1;
-      const cardFill = theme.panel;
-      const hdrFill = theme.panel2;
+      const card = layerCardColors(themeMode, lc);
       const pillFill = mixHex(lc, theme.panel, 16);
-      const borderStroke = isFocus ? theme.accentText : mixHex(lc, theme.border, 20);
+      const borderStroke = isFocus ? theme.accentText : card.border;
       const cx = cd.x + ox;
       const cy = cd.y + oy;
 
@@ -210,11 +209,11 @@ export function buildExportSvg(
 
       return (
         `<g opacity="${op}">` +
-        `<rect x="${cx.toFixed(1)}" y="${cy.toFixed(1)}" width="${cd.w.toFixed(1)}" height="${cd.h.toFixed(1)}" rx="19" fill="${cardFill}" stroke="${borderStroke}" stroke-width="1.5"/>` +
-        `<rect x="${(cx + 1).toFixed(1)}" y="${(cy + 1).toFixed(1)}" width="${(cd.w - 2).toFixed(1)}" height="${cd.headerH}" rx="18" fill="${hdrFill}"/>` +
+        `<rect x="${cx.toFixed(1)}" y="${cy.toFixed(1)}" width="${cd.w.toFixed(1)}" height="${cd.h.toFixed(1)}" rx="19" fill="${card.body}" stroke="${borderStroke}" stroke-width="1.5"/>` +
+        `<rect x="${(cx + 1).toFixed(1)}" y="${(cy + 1).toFixed(1)}" width="${(cd.w - 2).toFixed(1)}" height="${cd.headerH}" rx="18" fill="${card.header}"/>` +
         `<circle cx="${(cx + 15).toFixed(1)}" cy="${(cy + 19).toFixed(1)}" r="4.5" fill="${escapeXml(lc)}"/>` +
         `<text x="${(cx + 26).toFixed(1)}" y="${(cy + 22).toFixed(1)}" font-family="${escapeXml(theme.sans)}" font-size="12" font-weight="700" fill="${theme.text}">${escapeXml(truncateText(cd.t.name, 23))}</text>` +
-        `<text x="${(cx + 26).toFixed(1)}" y="${(cy + 37).toFixed(1)}" font-family="${escapeXml(theme.sans)}" font-size="10.5" fill="${theme.dim}">${escapeXml(truncateText(cd.t.schema || layer.label, 28))}</text>` +
+        `<text x="${(cx + 26).toFixed(1)}" y="${(cy + 37).toFixed(1)}" font-family="${escapeXml(theme.sans)}" font-size="10.5" fill="${card.muted}">${escapeXml(truncateText(cd.t.schema || layer.label, 28))}</text>` +
         `<rect x="${(cx + cd.w - 38).toFixed(1)}" y="${(cy + 12).toFixed(1)}" width="28" height="16" rx="5" fill="${pillFill}" stroke="${mixHex(lc, theme.border, 42)}"/>` +
         `<text x="${(cx + cd.w - 24).toFixed(1)}" y="${(cy + 23.5).toFixed(1)}" text-anchor="middle" font-family="${escapeXml(theme.sans)}" font-size="10" font-weight="700" fill="${theme.text}">${cd.t.cols.length}c</text>` +
         rowsSvg +

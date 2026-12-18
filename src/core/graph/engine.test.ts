@@ -9,6 +9,7 @@ import {
   decodeShareHash,
   encodeSharePayload,
   getColGraph,
+  getNodeGraph,
   getLineageEndpoints,
   getDownstreamImpact,
   getEcommerceDataset,
@@ -237,6 +238,33 @@ describe('Domain autoLayout, traversal, diff & exporters', () => {
     expect(midPos.x).toBeLessThan(rptPos.x);
     expect(srcPos.y).toBe(midPos.y);
     expect(midPos.y).toBe(rptPos.y);
+  });
+
+  it('combines neighboring matches in a 235-table search at each hop limit', () => {
+    const model = normalizeModel({
+      tables: Array.from({ length: 235 }, (_, i) => ({
+        id: 't' + i, name: 'table_' + i, layer: i === 120 ? 'hidden' : 'core',
+        columns: ['field', 'other']
+      })),
+      edges: Array.from({ length: 234 }, (_, i) => ({ from: 't' + i + '.field', to: 't' + (i + 1) + '.field' }))
+    });
+    const hiddenLayers = new Set(['hidden']);
+    for (const maxHops of [1, 3, Infinity]) {
+      for (const searchQuery of ['table_11', 'field']) {
+        const hs = computeHighlightState(model, {
+          selectedCol: null, selectedNodeId: null, hoveredNodeId: null, searchQuery, maxHops, hiddenLayers
+        });
+        const matches = model.tables.filter(t => !hiddenLayers.has(t.layer) &&
+          (searchQuery === 'field' || t.name.includes(searchQuery)));
+        const paths = matches.map(t => searchQuery === 'field'
+          ? getColGraph(model, t.id, 'field', maxHops, hiddenLayers)
+          : getNodeGraph(model, t.id, maxHops, hiddenLayers));
+        expect(hs.nodes).toEqual(new Set(paths.flatMap(g => [...g.nodes])));
+        expect(hs.upEdges).toEqual(new Set(paths.flatMap(g => [...g.upEdges])));
+        expect(hs.downEdges).toEqual(new Set(paths.flatMap(g => [...g.downEdges])));
+        expect(hs.nodes.has('t120')).toBe(false);
+      }
+    }
   });
 
   it('preserves a focused search on hover and exports only matching edges', () => {
