@@ -157,6 +157,23 @@ describe('Domain autoLayout, traversal, diff & exporters', () => {
     expect(diff.addedNodes.has('bi_finance')).toBe(true);
     expect(diff.removedNodes.has('src_fx')).toBe(true);
     expect(diff.mergedModel.byId.has('src_fx')).toBe(true);
+    expect(diff.changes).toEqual(expect.arrayContaining([
+      expect.objectContaining({ kind: 'Table', status: 'Removed', node: 'src_fx' }),
+      expect.objectContaining({ kind: 'Connection', status: 'Added', node: 'bi_finance', column: 'net_revenue_usd' })
+    ]));
+  });
+
+  it('reports changed column metadata with both versions and ignores diagram positions', () => {
+    const table = { id: 'payments', columns: [{ name: 'amount', dataType: 'INT' }] };
+    const before = normalizeModel({ tables: [table] });
+    const after = normalizeModel({ tables: [{ ...table, columns: [{ name: 'amount', dataType: 'DECIMAL' }] }] });
+    after.tables[0].x = 500;
+    const diff = computeModelDiff(after, before);
+    expect(diff.changes).toEqual([{
+      kind: 'Column', status: 'Modified', node: 'payments', column: 'amount', label: 'payments.amount',
+      details: [{ field: 'dataType', before: 'INT', after: 'DECIMAL' }]
+    }]);
+    expect(computeModelDiff(after, after).changes).toEqual([]);
   });
 
   it('generates SVG, Mermaid, and share URL payloads in both themes', async () => {

@@ -79,6 +79,7 @@ function OverviewCard({ data }: { data: TableNodeData }) {
       <Handle type="source" position={Position.Right} id="__table_out" className="!opacity-0" />
       <div className="truncate border-t-8 px-3 py-2 text-2xl font-bold" style={{ background: card.header, borderColor: layerColor }}>
         {table.name}
+        {data.diffStatus && <span className="ml-2 text-base">{data.diffStatus}</span>}
       </div>
       <div className="truncate px-3 py-1 text-lg" style={{ color: selectedColName ? card.accent : 'var(--text-secondary)' }}>
         {selectedColName || table.cols.length + ' columns'}

@@ -369,3 +369,45 @@ html, body, #root {
   border-radius: 6px;
 }
 .explore-panel summary { cursor: pointer; }
+
+.diagram-review {
+  position: absolute;
+  inset: 0;
+  z-index: 35;
+  overflow: auto;
+  padding: clamp(12px, 3vw, 32px);
+  background: var(--bg-canvas);
+  color: var(--text-primary);
+  font-size: 13px;
+}
+.review-heading, .review-tools, .group-toggle {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 10px;
+}
+.review-heading, .group-toggle { justify-content: space-between; }
+.review-heading h2 { font-size: 19px; font-weight: 650; }
+.review-tools { margin: 14px 0; }
+.diagram-review button, .diagram-review select, .diagram-review input {
+  background: var(--bg-surface);
+  border: 1px solid var(--border-strong);
+  border-radius: 8px;
+  padding: 5px 9px;
+}
+.diagram-review button:hover, .diagram-review button[aria-pressed=true] { border-color: var(--accent); }
+.group-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 230px), 1fr)); gap: 12px; align-items: start; }
+.group-grid article, .impact-review { background: var(--bg-surface); border: 1px solid var(--border-strong); border-radius: 12px; padding: 12px; overflow-wrap: anywhere; }
+.group-toggle { width: 100%; text-align: left; }
+.group-diagram { height: clamp(160px, 34vh, 340px); margin-bottom: 12px; border: 1px solid var(--border-strong); border-radius: 12px; overflow: hidden; }
+.group-diagram .react-flow__node { width: 186px; background: var(--bg-surface); color: var(--text-primary); border-color: var(--border-strong); border-radius: 8px; }
+.group-diagram .schema-node { border-color: var(--accent); font-weight: 650; }
+.group-diagram .react-flow__edge-path { stroke: var(--text-secondary); }
+.group-links, .review-tools span, .group-grid small { color: var(--text-secondary); }
+.group-links { padding-top: 8px; }
+.group-grid ul { margin-top: 8px; max-height: 50vh; overflow: auto; }
+.group-grid li button { width: 100%; text-align: left; border: 0; }
+.change-list { display: grid; gap: 4px; margin: 10px 0; }
+.change-list button { text-align: left; overflow-wrap: anywhere; }
+.change-list span, .impact-review h3 { color: var(--accent-text); font-weight: 600; }
+.impact-review p { margin: 6px 0; }

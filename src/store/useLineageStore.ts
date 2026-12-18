@@ -1112,6 +1112,7 @@ export const useLineageStore = create<LineageStoreState>()(
 
         exitDiffMode: () => {
           if (!get().diffState) return;
+          get().clearSelection();
           set(state => ({
             diffState: null,
             statusMessage: 'Exited Diff Mode',

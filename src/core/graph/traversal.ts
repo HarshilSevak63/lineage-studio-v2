@@ -492,36 +492,61 @@ export function computeModelDiff(current: LineageModel, baseline: LineageModel):
   const removedCols = new Set<string>();
   const addedEdges = new Set<string>();
   const removedEdges = new Set<string>();
+  const changes: DiffState['changes'] = [];
+  function details<T>(original: T, currentValue: T, fields: (keyof T)[]) {
+    const display = (v: unknown) => v == null ? '—' : typeof v === 'object' ? JSON.stringify(v) : String(v);
+    return fields.filter(key => display(original[key]) !== display(currentValue[key]))
+      .map(key => ({ field: String(key), before: display(original[key]), after: display(currentValue[key]) }));
+  }
+  function record(node: string, status: 'Added' | 'Removed' | 'Modified', column?: string, fields?: DiffState['changes'][number]['details']) {
+    changes.push({ node, column, status, details: fields, kind: column ? 'Column' : 'Table', label: column ? node + '.' + column : node });
+  }
 
   mergedTables.forEach(t => {
     const bt = baseById.get(t.id);
     if (!bt) {
       addedNodes.add(t.id);
+      record(t.id, 'Added');
       t.cols.forEach(c => addedCols.add(`${t.id}::${c.name}`));
     } else {
-      const bColSet = new Set(bt.cols.map(c => c.name));
+      const baseCols = new Map(bt.cols.map(c => [c.name, c]));
       const cColSet = new Set(t.cols.map(c => c.name));
       let changed = false;
       t.cols.forEach(c => {
-        if (!bColSet.has(c.name)) {
+        const original = baseCols.get(c.name);
+        if (!original) {
+          record(t.id, 'Added', c.name);
           addedCols.add(`${t.id}::${c.name}`);
           changed = true;
+        } else if (JSON.stringify(original) !== JSON.stringify(c)) {
+          const fields = details(original, c, ['dataType', 'note', 'nullable', 'isPk', 'isFk', 'tags']);
+          if (fields.length) {
+            record(t.id, 'Modified', c.name, fields);
+            changed = true;
+          }
         }
       });
       bt.cols.forEach(bc => {
         if (!cColSet.has(bc.name)) {
+          record(t.id, 'Removed', bc.name);
           removedCols.add(`${t.id}::${bc.name}`);
           t.cols.push({ ...bc });
           changed = true;
         }
       });
-      if (changed || t.name !== bt.name || t.layer !== bt.layer) changedNodes.add(t.id);
+      const fields = details(bt, t, ['name', 'layer', 'schema', 'owner', 'notes', 'meaning', 'platform', 'materialization', 'tags', 'meta']);
+      if (fields.length) {
+        record(t.id, 'Modified', undefined, fields);
+        changed = true;
+      }
+      if (changed) changedNodes.add(t.id);
     }
   });
 
   baseline.tables.forEach(bt => {
     if (!curById.has(bt.id)) {
       removedNodes.add(bt.id);
+      record(bt.id, 'Removed');
       const clone: TableNode = { ...bt, cols: bt.cols.map(c => ({ ...c })), _manual: false };
       bt.cols.forEach(c => removedCols.add(`${bt.id}::${c.name}`));
       mergedTables.push(clone);
@@ -538,21 +563,36 @@ export function computeModelDiff(current: LineageModel, baseline: LineageModel):
   const edgeKey = (e: { fromNode: string; fromCol: string; toNode: string; toCol: string }) =>
     `${e.fromNode}.${e.fromCol}->${e.toNode}.${e.toCol}`;
   const curEdgeKeys = new Set(mergedEdges.map(edgeKey));
-  const baseEdgeKeys = new Set(baseline.edges.map(edgeKey));
+  const baseEdges = new Map(baseline.edges.map(e => [edgeKey(e), e]));
+  function recordConnection(e: LineageEdge, status: 'Added' | 'Removed' | 'Modified', original?: LineageEdge) {
+    const from = [e.fromNode, e.fromCol].filter(Boolean).join('.');
+    const to = [e.toNode, e.toCol].filter(Boolean).join('.');
+    changes.push({ kind: 'Connection', status, label: from + ' → ' + to, node: e.toNode, column: e.toCol || undefined,
+      details: original ? details(original, e, ['note', 'dotted']) : undefined });
+  }
   mergedEdges.forEach(e => {
     const k = edgeKey(e);
-    if (!baseEdgeKeys.has(k)) addedEdges.add(k);
+    const original = baseEdges.get(k);
+    if (!original) {
+      addedEdges.add(k);
+      recordConnection(e, 'Added');
+    } else if (original.note !== e.note || original.dotted !== e.dotted) {
+      recordConnection(e, 'Modified', original);
+    }
   });
   baseline.edges.forEach(be => {
     const k = edgeKey(be);
     if (!curEdgeKeys.has(k)) {
       removedEdges.add(k);
+      recordConnection(be, 'Removed');
       mergedEdges.push({ ...be, idx: mergedEdges.length });
     }
   });
 
   return {
     baselineTitle: baseline.title || 'Baseline',
+    baseline,
+    changes,
     addedNodes,
     removedNodes,
     changedNodes,

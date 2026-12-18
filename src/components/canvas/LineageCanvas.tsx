@@ -39,6 +39,7 @@ import {
 import { useLineageStore } from '../../store/useLineageStore';
 import { layerCardColors } from '../../core/theme';
 import { ExploreViews } from './ExploreViews';
+import { ComparisonReport, GroupOverview } from './DiagramReview';
 import { LayerColorPicker } from './LayerColorPicker';
 import { DetailedMinimap } from './DetailedMinimap';
 import { LineageEdgePath, type LineageFlowEdge } from './LineageEdge';
@@ -90,6 +91,7 @@ function LineageCanvasInner({ onOpenAddTable }: LineageCanvasInnerProps) {
   const rawModel = useLineageStore(s => s.model);
   const diffState = useLineageStore(s => s.diffState);
   const model = diffState ? diffState.mergedModel : rawModel;
+  const [review, setReview] = useState<'groups' | 'changes' | null>(null);
 
   const theme = useLineageStore(s => s.theme);
   const selectedNodeId = useLineageStore(s => s.selectedNodeId);
@@ -257,7 +259,7 @@ function LineageCanvasInner({ onOpenAddTable }: LineageCanvasInnerProps) {
     );
 
     const large = visibleTables.length > LARGE_VIEW;
-    const compact = large && lowDetailZoom && !editMode && !diffState;
+    const compact = large && lowDetailZoom && !editMode;
     const useLinearFocusLayout =
       (route || hideUnrelated) &&
       isExplicitFocus &&
@@ -617,6 +619,7 @@ function LineageCanvasInner({ onOpenAddTable }: LineageCanvasInnerProps) {
                   +{diffState.addedNodes.size}/-{diffState.removedNodes.size} tables ({diffState.changedNodes.size} mod) · +{diffState.addedEdges.size}/-{diffState.removedEdges.size} edges
                 </span>
               </div>
+              <button className="text-[var(--accent-text)] underline" onClick={() => setReview('changes')}>Review changes</button>
               <button
                 type="button"
                 onClick={exitDiffMode}
@@ -759,6 +762,10 @@ function LineageCanvasInner({ onOpenAddTable }: LineageCanvasInnerProps) {
                 )}
               </div>
               <p className="mb-2 text-[11px] text-[var(--text-muted)]">Pick a color or click a name to filter.</p>
+              <button className="mb-2 text-[var(--accent-text)] underline" onClick={() => {
+                setLegendOpen(false);
+                setReview('groups');
+              }}>Group by schema or layer</button>
               <div className="flex max-h-[40vh] flex-col gap-1 overflow-y-auto">
                 {Object.entries(model.layers).map(([k, L]) => {
                   const isOff = hiddenLayers.has(k);
@@ -919,6 +926,8 @@ function LineageCanvasInner({ onOpenAddTable }: LineageCanvasInnerProps) {
 
       {/* Edge Hover Transformation Pill */}
       <EdgeHoverTooltip edges={model.edges} />
+      {review === 'groups' && <GroupOverview model={model} close={() => setReview(null)} />}
+      {review === 'changes' && diffState && <ComparisonReport diff={diffState} current={rawModel} close={() => setReview(null)} />}
     </div>
   );
 }

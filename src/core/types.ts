@@ -157,7 +157,18 @@ export interface ImpactSummary {
   terminals: ImpactTerminal[] | string[];
 }
 
+export interface LineageChange {
+  details?: { field: string; before: string; after: string }[];
+  kind: 'Table' | 'Column' | 'Connection';
+  status: 'Added' | 'Removed' | 'Modified';
+  node: string;
+  column?: string;
+  label: string;
+}
+
 export interface DiffState {
+  baseline: LineageModel;
+  changes: LineageChange[];
   baselineTitle: string;
   addedNodes: Set<string>;
   removedNodes: Set<string>;
