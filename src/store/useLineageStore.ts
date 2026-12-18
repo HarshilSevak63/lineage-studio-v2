@@ -46,6 +46,7 @@ export interface ToastNotice {
 export interface LineageStoreState {
   model: LineageModel;
   // The canvas always reflects appliedSource, even while the editor contains invalid text.
+  tablePath: string[] | null;
   appliedSource: string;
   sourceText: string;
   sharedPreview: boolean;
@@ -186,6 +187,7 @@ let draftTimer: ReturnType<typeof setTimeout> | null = null;
 
 function resetDiagramView() {
   return {
+    tablePath: null,
     selectedNodeId: null,
     hoveredNodeId: null,
     selectedCol: null,
@@ -583,7 +585,7 @@ export const useLineageStore = create<LineageStoreState>()(
         showAllLayers: () => set({ hiddenLayers: new Set(), selectedEdgeIdx: null }),
         setHideUnrelated: val => set({ hideUnrelated: val }),
         setMaxHops: hops => set({ maxHops: hops }),
-        setSearchQuery: q => set({ searchQuery: q, selectedNodeId: null, selectedCol: null }),
+        setSearchQuery: q => set({ tablePath: null, searchQuery: q, selectedNodeId: null, selectedCol: null }),
 
         advanceNodeColMode: nodeId => {
           const curModel = get().model;
@@ -774,6 +776,7 @@ export const useLineageStore = create<LineageStoreState>()(
             set({ selectedNodeId: null, drawerOpen: false });
           } else {
             set({
+              tablePath: null,
               selectedNodeId: nodeId,
               selectedCol: null,
               selectedEdgeIdx: null,
@@ -788,6 +791,7 @@ export const useLineageStore = create<LineageStoreState>()(
             set({ selectedCol: null, drawerOpen: false });
           } else {
             set({
+              tablePath: null,
               selectedCol: { nodeId, colName },
               selectedNodeId: nodeId,
               selectedEdgeIdx: null,
@@ -802,6 +806,7 @@ export const useLineageStore = create<LineageStoreState>()(
             return;
           }
           set({
+            tablePath: null,
             selectedEdgeIdx: idx,
             selectedNodeId: null,
             selectedCol: null,
@@ -811,6 +816,7 @@ export const useLineageStore = create<LineageStoreState>()(
 
         clearSelection: () =>
           set({
+            tablePath: null,
             selectedNodeId: null,
             selectedCol: null,
             selectedEdgeIdx: null,
@@ -826,7 +832,7 @@ export const useLineageStore = create<LineageStoreState>()(
 
         setEditMode: next => {
           if (next && get().diffState) get().exitDiffMode();
-          set({ editMode: next });
+          set({ editMode: next, tablePath: null });
         },
         setLockedDrag: locked => set({ lockedDrag: locked }),
         setEditorOpen: open => set({ editorOpen: open }),
@@ -1091,6 +1097,7 @@ export const useLineageStore = create<LineageStoreState>()(
           const diff = computeModelDiff(get().model, baseline);
           autoLayout(diff.mergedModel, true, buildDiffColModes(diff, get().nodeColModes));
           set(state => ({
+            tablePath: null,
             diffState: diff,
             editMode: false,
             selectedNodeId: null,

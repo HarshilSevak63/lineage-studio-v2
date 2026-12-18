@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   applyNodeChanges,
   Background,
@@ -38,6 +38,7 @@ import {
 } from '../../core';
 import { useLineageStore } from '../../store/useLineageStore';
 import { layerCardColors } from '../../core/theme';
+import { ExploreViews } from './ExploreViews';
 import { LayerColorPicker } from './LayerColorPicker';
 import { DetailedMinimap } from './DetailedMinimap';
 import { LineageEdgePath, type LineageFlowEdge } from './LineageEdge';
@@ -52,6 +53,13 @@ function decodeHandleCol(handleId?: string | null): string {
 }
 
 const LARGE_VIEW = 60;
+
+function focusKey(path: string[] | null, isolate: boolean, node: string | null,
+  column: { nodeId: string; colName: string } | null, search: string) {
+  return path || (isolate && (node || column || search.trim()))
+    ? JSON.stringify([path, node, column, search.trim()])
+    : 'full';
+}
 
 // React Flow always mounts unmeasured nodes, including off-screen cards.
 // Seed the bounds for a large view, then let ResizeObserver refine visible cards.
@@ -121,14 +129,32 @@ function LineageCanvasInner({ onOpenAddTable }: LineageCanvasInnerProps) {
   const expandAllColumns = useLineageStore(s => s.expandAllColumns);
   const collapseAllColumns = useLineageStore(s => s.collapseAllColumns);
 
-  const { zoomIn, zoomOut, fitView } = useReactFlow();
+  const restored = useRef<{ nonce: number; key: string; viewport: { x: number; y: number; zoom: number } } | null>(null);
+  const { zoomIn, zoomOut, fitView, setViewport } = useReactFlow();
   // React Flow updates these dimensions after the workbench/drawer resizes
   // its container. Fitting against the previous width can clip the last tier.
   const flowWidth = useStore(s => s.width);
   const flowHeight = useStore(s => s.height);
 
+  const path = useLineageStore(s => s.tablePath);
+  const route = useMemo(() => {
+    if (!path || diffState) return null;
+    const pairs = new Map(path.slice(1).map((to, i) => [path[i], to]));
+    const edges = new Set<number>();
+    const downKeys = new Set<string>();
+    model.edges.forEach((ed, i) => {
+      if (pairs.get(ed.fromNode) === ed.toNode) {
+        edges.add(i);
+        if (ed.fromCol) downKeys.add(ed.fromNode + '::' + ed.fromCol);
+        if (ed.toCol) downKeys.add(ed.toNode + '::' + ed.toCol);
+      }
+    });
+    return { mode: 'search' as const, nodes: new Set(path), focusNode: path[0], upNodes: new Set<string>(),
+      downNodes: new Set(path.slice(1)), upEdges: new Set<number>(), downEdges: edges,
+      upKeys: new Set<string>(), downKeys, activeCols: downKeys };
+  }, [path, model.edges, diffState]);
   const highlightState: HighlightState = useMemo(
-    () =>
+    () => route ??
       computeHighlightState(model, {
         selectedCol,
         selectedNodeId,
@@ -137,24 +163,28 @@ function LineageCanvasInner({ onOpenAddTable }: LineageCanvasInnerProps) {
         hiddenLayers,
         maxHops
       }),
-    [model, selectedCol, selectedNodeId, hoveredNodeId, searchQuery, hiddenLayers, maxHops]
+    [route, model, selectedCol, selectedNodeId, hoveredNodeId, searchQuery, hiddenLayers, maxHops]
   );
 
-  const isExplicitFocus = Boolean(selectedCol || selectedNodeId || searchQuery.trim());
+  const isExplicitFocus = Boolean(route || selectedCol || selectedNodeId || searchQuery.trim());
 
   const focusFlowKey =
-    hideUnrelated && isExplicitFocus
-      ? `${highlightState.mode}:${selectedNodeId || ''}:${selectedCol ? `${selectedCol.nodeId}.${selectedCol.colName}` : ''}:${searchQuery.trim()}`
-      : 'full';
+    focusKey(path, hideUnrelated, selectedNodeId, selectedCol, searchQuery);
 
   useEffect(() => {
     if (!model.tables.length || !flowWidth || !flowHeight) return;
     const raf = requestAnimationFrame(() => {
+      const saved = restored.current;
+      if (saved && saved.nonce === viewportFitNonce && saved.key === focusFlowKey) {
+        void setViewport(saved.viewport);
+        return;
+      }
+      restored.current = null;
       fitView({ padding: 0.14, minZoom: 0.12, duration: 220 });
     });
     return () => cancelAnimationFrame(raf);
   }, [viewportFitNonce, progressiveEnabled, revealedMaxTier, focusFlowKey, model.tables.length,
-    flowWidth, flowHeight, maxHops, fitView]);
+    flowWidth, flowHeight, maxHops, fitView, setViewport]);
 
   const degCounts = useMemo(() => {
     const degIn = new Map<string, number>();
@@ -222,14 +252,14 @@ function LineageCanvasInner({ onOpenAddTable }: LineageCanvasInnerProps) {
 
     const visibleTables = model.tables.filter(
       t =>
-        isTableVisible(t, view) &&
+        (route ? route.nodes.has(t.id) : isTableVisible(t, view)) &&
         !(hideUnrelated && isExplicitFocus && highlightState.mode !== 'all' && !highlightState.nodes.has(t.id))
     );
 
     const large = visibleTables.length > LARGE_VIEW;
     const compact = large && lowDetailZoom && !editMode && !diffState;
     const useLinearFocusLayout =
-      hideUnrelated &&
+      (route || hideUnrelated) &&
       isExplicitFocus &&
       (highlightState.mode === 'col' ||
         highlightState.mode === 'node' ||
@@ -327,6 +357,7 @@ function LineageCanvasInner({ onOpenAddTable }: LineageCanvasInnerProps) {
       });
   }, [
     model,
+    route,
     hiddenLayers,
     hiddenNodes,
     hideUnrelated,
@@ -382,6 +413,7 @@ function LineageCanvasInner({ onOpenAddTable }: LineageCanvasInnerProps) {
     const tableBundles = new Map<string, LineageFlowEdge>();
 
     model.edges.forEach((ed, idx) => {
+      if (route && !route.downEdges.has(idx)) return;
       if (!visibleNodeSet.has(ed.fromNode) || !visibleNodeSet.has(ed.toNode)) return;
       let traceState: 'muted' | 'up' | 'down' | 'unrelated' = 'muted';
       if (highlightState.mode === 'node' || highlightState.mode === 'col' || highlightState.mode === 'search') {
@@ -470,6 +502,7 @@ function LineageCanvasInner({ onOpenAddTable }: LineageCanvasInnerProps) {
     model.edges,
     visibleNodeSet,
     visibleColSetsByNode,
+    route,
     highlightState,
     hideUnrelated,
     isExplicitFocus,
@@ -790,6 +823,11 @@ function LineageCanvasInner({ onOpenAddTable }: LineageCanvasInnerProps) {
           </button>
         </div>
 
+        {!diffState && <ExploreViews model={model} onRestore={viewport => {
+          const st = useLineageStore.getState();
+          restored.current = { viewport, nonce: st.viewportFitNonce,
+            key: focusKey(st.tablePath, st.hideUnrelated, st.selectedNodeId, st.selectedCol, st.searchQuery) };
+        }} />}
         {tablesWithCols.length > 0 && (
           <button
             type="button"
